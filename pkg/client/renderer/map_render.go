@@ -194,7 +194,25 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 					if img == nil && isBaseTileLayer {
 						fbTid := -1
 						if tid >= 0 {
-							fbTid = mr.fallbackTileIdx
+							// Prefer nearest valid neighbor tile on the same base layer so local ground shade matches!
+							for rad := 1; rad <= 3 && fbTid < 0; rad++ {
+								for _, d := range [8][2]int{{0, -rad}, {0, rad}, {-rad, 0}, {rad, 0}, {-rad, -rad}, {-rad, rad}, {rad, -rad}, {rad, rad}} {
+									nr, nc := r+d[0], c+d[1]
+									if nr >= 0 && nr < m.Rows && nc >= 0 && nc < m.Cols {
+										nt := int(layer.Tiles[nr][nc])
+										if nt >= 0 && nt < len(m.TileSet) {
+											nte := m.TileSet[nt]
+											if int(nte.MapImgIndex) < len(mr.images) && mr.images[nte.MapImgIndex] != nil {
+												fbTid = nt
+												break
+											}
+										}
+									}
+								}
+							}
+							if fbTid < 0 {
+								fbTid = mr.fallbackTileIdx
+							}
 						} else {
 							// Fill isolated empty ground cell only if bordered by >=2 valid ground cells
 							validNbrs := 0

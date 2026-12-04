@@ -92,7 +92,7 @@ func NewApp(assetsDir, modsDir string) *App {
 		rules:     mods.LoadRules(modsDir),
 		mode:      modeMap,
 		mapRender: renderer.NewMapRenderer(res),
-		uiRender:  renderer.NewUIPreviewRenderer(res, LogicalWidth, LogicalHeight),
+		uiRender:  renderer.NewUIPreviewRenderer(res, LogicalWidth, LogicalHeight-36),
 		mapIDs:    []int{14, 5, 960, 1, 19, 35, 100, 200},
 		uiIDs:     []int{211, 213, 216, 42, 100, 102, 317},
 		sprIDs:    []int{100, 200, 300, 500, 600, 1209, 1216, 1217, 1303, 1338},
