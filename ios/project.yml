@@ -1,0 +1,51 @@
+name: WorldOL
+options:
+  bundleIdPrefix: com.personal.worldol
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+
+targets:
+  WorldOL:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: WorldOL
+    resources:
+      - path: ../assets_pack
+        type: folder
+      - path: ../mods
+        type: folder
+    dependencies:
+      - framework: Mobile.xcframework
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.worldol.native
+        PRODUCT_NAME: WorldOL
+        INFOPLIST_FILE: WorldOL/Info.plist
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_BITCODE: NO
+        OTHER_LDFLAGS:
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "MetalKit"
+          - "-framework"
+          - "QuartzCore"
+          - "-framework"
+          - "AudioToolbox"
+          - "-framework"
+          - "AVFoundation"
+          - "-framework"
+          - "GameController"
+          - "-framework"
+          - "CoreHaptics"
+          - "-framework"
+          - "WebKit"

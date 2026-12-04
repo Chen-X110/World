@@ -1,0 +1,16 @@
+{
+  "profileName": "原汁原味官方版 · 个人单机二开配置",
+  "starterWallet": {
+    "gold": 999999,
+    "silver": 999999,
+    "coins": 999999
+  },
+  "levelCap": 97,
+  "expMultiplier": 1.0,
+  "dropMultiplier": 1.0,
+  "scrollOneLevel": true,
+  "exchangeUnlimitedStock": true,
+  "upgradeSuccessRateBonus": 0.0,
+  "showPerfOverlay": true,
+  "gmHttpAddr": "127.0.0.1:8079"
+}

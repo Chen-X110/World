@@ -1,0 +1,82 @@
+name: Build Native iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      assets_zip_url:
+        description: "Optional URL to full assets_pack.zip (leave blank to use repo assets_pack)"
+        required: false
+        default: ""
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "**.md"
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Optional full assets_pack download
+        if: ${{ inputs.assets_zip_url != '' }}
+        run: |
+          curl -L --fail -o assets_pack.zip "${{ inputs.assets_zip_url }}"
+          rm -rf assets_pack
+          unzip -q assets_pack.zip -d .
+
+      - name: Ensure Go dependencies & install ebitenmobile
+        run: |
+          go mod download
+          go install github.com/hajimehoshi/ebiten/v2/cmd/ebitenmobile@v2.10.6
+
+      - name: Bind Go + Ebitengine to iOS Metal XCFramework
+        run: |
+          ebitenmobile bind -target ios -iosversion 15.0 -o ios/Mobile.xcframework ./mobile
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned ARM64 Release .app (for Sideloadly)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project WorldOL.xcodeproj \
+            -scheme WorldOL \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package Payload/WorldOL.app into .ipa
+        run: |
+          mkdir -p dist/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/WorldOL.app dist/Payload/WorldOL.app
+          chmod +x dist/Payload/WorldOL.app/WorldOL
+          cd dist
+          zip -qry WorldOL-Native-iOS.ipa Payload
+          ls -lh WorldOL-Native-iOS.ipa
+
+      - name: Upload Native iOS .ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorldOL-Native-iOS-IPA
+          path: dist/WorldOL-Native-iOS.ipa
+          retention-days: 30
