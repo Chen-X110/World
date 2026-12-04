@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"image"
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -34,9 +35,11 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	if err != nil {
 		return err
 	}
+	goImgs := make([]image.Image, len(m.Images))
 	imgs := make([]*ebiten.Image, len(m.Images))
 	for i, ref := range m.Images {
 		if goImg, err := mr.res.LoadMapImage(ref); err == nil && goImg != nil {
+			goImgs[i] = goImg
 			imgs[i] = ebiten.NewImageFromImage(goImg)
 		}
 	}
@@ -54,7 +57,7 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	mr.curMap = m
 	mr.images = imgs
 	mr.sprites = sprs
-	mr.miniMap = buildMiniMapImage(m)
+	mr.miniMap = buildMiniMapImage(m, goImgs)
 	mr.firstTileLayer = -1
 	mr.fallbackTileIdx = -1
 	for li := range m.Layers {
@@ -91,23 +94,54 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	return nil
 }
 
-func buildMiniMapImage(m *assets.GameMap) *ebiten.Image {
-	w := m.Cols*2 + 4
-	h := m.Rows*2 + 4
+// buildMiniMapImage renders an authentic painted color thumbnail of the map
+// (matching GameMap.drawSmallMap in base.apk.1.1: 2x2 px per tile sampled from real tile layers).
+func buildMiniMapImage(m *assets.GameMap, goImgs []image.Image) *ebiten.Image {
+	w := m.Cols * 2
+	h := m.Rows * 2
 	if w <= 0 || h <= 0 {
 		return nil
 	}
-	img := ebiten.NewImage(w, h)
-	img.Fill(color.RGBA{30, 34, 48, 210})
-	walkable := color.RGBA{130, 148, 120, 230}
-	for r := 0; r < m.Rows; r++ {
-		for c := 0; c < m.Cols; c++ {
-			if m.IsCanPass(c, r) {
-				vector.DrawFilledRect(img, float32(2+c*2), float32(2+r*2), 2, 2, walkable, false)
+	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(rgba.Pix); i += 4 {
+		rgba.Pix[i] = 36
+		rgba.Pix[i+1] = 44
+		rgba.Pix[i+2] = 56
+		rgba.Pix[i+3] = 255
+	}
+	for li := range m.Layers {
+		L := &m.Layers[li]
+		if L.Kind != assets.LayerTile {
+			continue
+		}
+		for r := 0; r < m.Rows; r++ {
+			for c := 0; c < m.Cols; c++ {
+				tid := int(L.Tiles[r][c])
+				if tid < 0 || tid >= len(m.TileSet) {
+					continue
+				}
+				te := m.TileSet[tid]
+				if int(te.MapImgIndex) >= len(goImgs) || goImgs[te.MapImgIndex] == nil {
+					continue
+				}
+				src := goImgs[te.MapImgIndex]
+				sb := src.Bounds()
+				for dy := 0; dy < 2; dy++ {
+					for dx := 0; dx < 2; dx++ {
+						sx := sb.Min.X + int(te.CoordX) + dx*12 + 6
+						sy := sb.Min.Y + int(te.CoordY) + dy*12 + 6
+						if sx >= sb.Min.X && sx < sb.Max.X && sy >= sb.Min.Y && sy < sb.Max.Y {
+							cr, cg, cb, ca := src.At(sx, sy).RGBA()
+							if ca > 0x4000 {
+								rgba.SetRGBA(c*2+dx, r*2+dy, color.RGBA{uint8(cr >> 8), uint8(cg >> 8), uint8(cb >> 8), 255})
+							}
+						}
+					}
+				}
 			}
 		}
 	}
-	return img
+	return ebiten.NewImageFromImage(rgba)
 }
 
 func (mr *MapRenderer) ClampCamera(viewW, viewH int) {

@@ -9,6 +9,10 @@ import (
 	"worldol-native/pkg/assets"
 )
 
+func rect(x0, y0, x1, y1 int) image.Rectangle {
+	return image.Rect(x0, y0, x1, y1)
+}
+
 // DrawTransformedRegion draws src[rx:rx+rw, ry:ry+rh] with MIDP Sprite transform (0..7)
 // onto dst using anchor mode:
 //   anchorTopLeft (20): (dx, dy) is top-left of transformed region

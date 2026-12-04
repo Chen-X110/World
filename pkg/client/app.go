@@ -48,6 +48,7 @@ var presetNames = []string{"剑心无尘", "破晓星河", "沧海月明", "青�
 type App struct {
 	loader   *assets.Loader
 	res      *assets.Resolver
+	atlas    *renderer.UIAtlas
 	srv      *server.WorldServer
 	manifest *assets.Manifest
 	gmURL    string
@@ -100,12 +101,14 @@ func NewApp(assetsDir, modsDir string) *App {
 func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 	loader := assets.NewLoader(assetsDir)
 	res := assets.NewResolver(loader)
+	atlas := renderer.NewUIAtlas(res)
 	srv := server.NewWorldServer(res, assetsDir, modsDir, saveDir)
 	gmURL := srv.StartGMHTTP()
 
 	a := &App{
 		loader:     loader,
 		res:        res,
+		atlas:      atlas,
 		srv:        srv,
 		gmURL:      gmURL,
 		screen:     screenLogin,
@@ -138,7 +141,7 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 		}
 	}
 
-	a.world = NewWorldScene(srv, res, gmURL,
+	a.world = NewWorldScene(srv, res, atlas, gmURL,
 		func() { a.enterDebug() },
 		func() { a.enterCharSelect() },
 	)
@@ -550,35 +553,33 @@ func (a *App) drawBackdrop(screen *ebiten.Image) {
 
 func (a *App) drawLoginScreen(screen *ebiten.Image) {
 	a.drawBackdrop(screen)
-	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{8, 12, 22, 95}, false)
+	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{4, 6, 12, 95}, false)
 
 	fb := renderer.GetFontBook()
-	drawGoldPanel(screen, 26, 76, LogicalWidth-52, 96, "")
-	fb.DrawCentered(screen, "世 界 O L", LogicalWidth/2, 94, 28, color.RGBA{255, 226, 120, 255}, color.RGBA{30, 14, 4, 255})
-	fb.DrawCentered(screen, "原生 60FPS 单机典藏版 · 支持自由二开", LogicalWidth/2, 134, 12, color.RGBA{220, 236, 255, 255}, color.RGBA{10, 12, 20, 240})
+	drawGoldPanel(screen, a.atlas, 24, 68, LogicalWidth-48, 98, "")
+	fb.DrawCentered(screen, "世 界 O L", LogicalWidth/2, 86, 28, color.RGBA{255, 226, 120, 255}, color.RGBA{30, 14, 4, 255})
+	fb.DrawCentered(screen, "原生 60FPS 单机典藏版 · 支持自由二开", LogicalWidth/2, 126, 12, color.RGBA{220, 236, 255, 255}, color.RGBA{10, 12, 20, 240})
 
 	// Info strip
-	drawGoldPanel(screen, 26, 480, LogicalWidth-52, 66, "")
+	drawGoldPanel(screen, a.atlas, 24, 478, LogicalWidth-48, 70, "")
 	r := a.srv.Rules()
 	fb.DrawCentered(screen, fmt.Sprintf("内置Go服务端就绪 · %d张地图 · %d个NPC", len(a.dbgMapIDs), a.srv.Content().TotalNPCs), LogicalWidth/2, 492, 10, color.RGBA{150, 240, 185, 255}, color.RGBA{0, 0, 0, 220})
 	fb.DrawCentered(screen, fmt.Sprintf("规则: %s (%.1fx经验)", r.ProfileName, r.ExpMultiplier), LogicalWidth/2, 510, 10, color.RGBA{255, 224, 130, 240}, color.RGBA{0, 0, 0, 220})
 	fb.DrawCentered(screen, fmt.Sprintf("FPS: %.0f | RAM: %.1fMB | GM: %s", ebiten.ActualFPS(), a.memMB, a.gmURL), LogicalWidth/2, 526, 9, color.RGBA{175, 195, 230, 220}, color.RGBA{0, 0, 0, 200})
 
 	for _, b := range a.screenBtns {
-		drawGameButton(screen, b)
+		drawGameButton(screen, a.atlas, b)
 	}
 }
 
 func (a *App) drawCharSelectScreen(screen *ebiten.Image) {
 	a.drawBackdrop(screen)
-	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{8, 12, 22, 165}, false)
-	drawGoldPanel(screen, 14, 26, LogicalWidth-28, 476, "选择角色 · 单机存档")
+	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{4, 6, 12, 165}, false)
+	drawGoldPanel(screen, a.atlas, 14, 26, LogicalWidth-28, 476, "选择角色 · 单机存档")
 
 	chars := a.srv.ListCharacters()
 	fb := renderer.GetFontBook()
-	// Animated sprite preview of selected character
-	vector.DrawFilledRect(screen, 92, 66, 136, 126, color.RGBA{16, 22, 38, 220}, false)
-	vector.StrokeRect(screen, 92, 66, 136, 126, 1, color.RGBA{196, 160, 82, 220}, false)
+	a.atlas.DrawFrameScaled(screen, 701, 48, 92, 66, 136, 126)
 	if a.selCharIdx >= 0 && a.selCharIdx < len(chars) {
 		c := chars[a.selCharIdx]
 		sp := a.previewMale
@@ -594,18 +595,17 @@ func (a *App) drawCharSelectScreen(screen *ebiten.Image) {
 	}
 
 	for _, b := range a.screenBtns {
-		drawGameButton(screen, b)
+		drawGameButton(screen, a.atlas, b)
 	}
 }
 
 func (a *App) drawCharCreateScreen(screen *ebiten.Image) {
 	a.drawBackdrop(screen)
-	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{8, 12, 22, 170}, false)
-	drawGoldPanel(screen, 14, 24, LogicalWidth-28, 460, "创建新角色")
+	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{4, 6, 12, 170}, false)
+	drawGoldPanel(screen, a.atlas, 14, 24, LogicalWidth-28, 460, "创建新角色")
 
 	fb := renderer.GetFontBook()
-	vector.DrawFilledRect(screen, 96, 62, 128, 128, color.RGBA{16, 22, 38, 220}, false)
-	vector.StrokeRect(screen, 96, 62, 128, 128, 1, color.RGBA{196, 160, 82, 220}, false)
+	a.atlas.DrawFrameScaled(screen, 701, 48, 96, 62, 128, 128)
 	sp := a.previewMale
 	if a.createSex == 1 {
 		sp = a.previewFemale
@@ -629,7 +629,7 @@ func (a *App) drawCharCreateScreen(screen *ebiten.Image) {
 		fb.DrawCentered(screen, a.statusMsg, LogicalWidth/2, 464, 11, color.RGBA{255, 110, 110, 255}, color.RGBA{0, 0, 0, 220})
 	}
 	for _, b := range a.screenBtns {
-		drawGameButton(screen, b)
+		drawGameButton(screen, a.atlas, b)
 	}
 }
 
@@ -664,7 +664,7 @@ func (a *App) drawDebugScreen(screen *ebiten.Image) {
 		if (b.label == "MAP" && a.dbgMode == dbgMap) || (b.label == "UI" && a.dbgMode == dbgUI) || (b.label == "SPR" && a.dbgMode == dbgSPR) {
 			bCopy.style = 1
 		}
-		drawGameButton(screen, bCopy)
+		drawGameButton(screen, a.atlas, bCopy)
 	}
 
 	vector.DrawFilledRect(screen, 4, 4, 232, 34, color.RGBA{8, 10, 18, 190}, false)
