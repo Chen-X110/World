@@ -213,6 +213,36 @@ func (ws *WorldServer) DiscardBagItem(idx int) {
 	ws.setNoticeLocked(fmt.Sprintf("已丢弃 %s", name))
 }
 
+// SortBag merges duplicate stacks and orders items cleanly (for 2.ui 整理 button ev=238).
+func (ws *WorldServer) SortBag() {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil {
+		return
+	}
+	merged := make([]BagItem, 0, len(c.Inventory))
+	for _, it := range c.Inventory {
+		if it.Count <= 0 {
+			continue
+		}
+		found := false
+		for i := range merged {
+			if merged[i].ID == it.ID && merged[i].Name == it.Name {
+				merged[i].Count += it.Count
+				found = true
+				break
+			}
+		}
+		if !found {
+			merged = append(merged, it)
+		}
+	}
+	c.Inventory = merged
+	ws.persistSaveLocked()
+	ws.setNoticeLocked("背包整理完成")
+}
+
 // BuyShopItem purchases qty of a shop item using gold/silver/coins.
 func (ws *WorldServer) BuyShopItem(item BagItem, qty int, currency string, unitPrice int64) bool {
 	ws.mu.Lock()

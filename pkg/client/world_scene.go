@@ -64,6 +64,12 @@ type WorldScene struct {
 	overlay      worldOverlay
 	overlayTab   int
 	overlaySel   int
+	pageIdx      int
+	mapRegionIdx int
+	wmTick       int
+	wmImg        *ebiten.Image
+	liveUI       *renderer.LiveUI
+	subUI        *renderer.LiveUI
 	activeDlg    *server.NPCDialog
 	bagSelIdx    int
 	overlayBtns  []uiRectBtn
@@ -81,6 +87,7 @@ func NewWorldScene(srv *server.WorldServer, res *assets.Resolver, atlas *rendere
 		mapRender:    renderer.NewMapRenderer(res),
 		spriteCache:  make(map[int]*renderer.SpritePlayer, 64),
 		dockExpanded: true, // matches base.apk.1.1 default expanded 2-row dock
+		mapRegionIdx: -1,
 		gmURL:        gmURL,
 		onOpenDebug:  onOpenDebug,
 		onBackLogin:  onBackLogin,
@@ -203,25 +210,27 @@ func (w *WorldScene) buildHUDBtns() {
 
 func (w *WorldScene) openOverlay(ov worldOverlay) {
 	if w.overlay == ov {
-		w.overlay = overlayNone
-		w.overlayBtns = nil
+		w.closeOverlay()
 		return
 	}
 	w.overlay = ov
 	w.overlayTab = 0
 	w.overlaySel = 0
+	w.pageIdx = 0
+	w.mapRegionIdx = -1
 	w.rebuildOverlayBtns()
 }
 
 func (w *WorldScene) openOverlayTab(ov worldOverlay, tab int) {
 	if w.overlay == ov && w.overlayTab == tab {
-		w.overlay = overlayNone
-		w.overlayBtns = nil
+		w.closeOverlay()
 		return
 	}
 	w.overlay = ov
 	w.overlayTab = tab
 	w.overlaySel = 0
+	w.pageIdx = 0
+	w.mapRegionIdx = -1
 	w.rebuildOverlayBtns()
 }
 
@@ -242,12 +251,7 @@ func (w *WorldScene) setExpMult(mult float64) {
 
 func (w *WorldScene) HandleTap(tx, ty int) {
 	if w.overlay != overlayNone {
-		for _, b := range w.overlayBtns {
-			if b.hit(tx, ty) {
-				b.onTap()
-				return
-			}
-		}
+		w.handleOverlayTap(tx, ty)
 		return
 	}
 
@@ -419,6 +423,10 @@ func (w *WorldScene) Update() {
 			}
 		}
 		w.playerSpr.Update()
+	}
+	w.wmTick++
+	if w.petSpr != nil {
+		w.petSpr.Update()
 	}
 	if w.pointerSpr != nil {
 		w.pointerSpr.Update()

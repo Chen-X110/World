@@ -98,6 +98,21 @@ type TitleDef struct {
 	Value2 int    `json:"value2"`
 }
 
+type WorldMapEntry struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	Desc      string `json:"desc"`
+	RealMapID int    `json:"-"`
+}
+
+type WorldMapRegion struct {
+	AreaID  int             `json:"areaID"`
+	Name    string          `json:"-"`
+	X, Y    int             `json:"-"`
+	HasSign bool            `json:"-"`
+	Entries []WorldMapEntry `json:"entries"`
+}
+
 // ContentDB holds read-only game content loaded directly from assets_pack/bundle/.
 type ContentDB struct {
 	MapNames   map[int]string
@@ -107,6 +122,7 @@ type ContentDB struct {
 	ExpCurve   map[int]ExpLevelSpec
 	DailyTasks []DailyTaskDef
 	Titles     []TitleDef
+	WorldMaps  []WorldMapRegion
 	TotalNPCs  int
 }
 
@@ -231,7 +247,88 @@ func LoadContentDB(assetsDir string) *ContentDB {
 		}
 	}
 
+	// 7. base/worldMaps.json (official 14 world map continent regions & sub-maps)
+	db.loadWorldMaps(filepath.Join(base, "base", "worldMaps.json"))
+
 	return db
+}
+
+func (db *ContentDB) loadWorldMaps(path string) {
+	// Exact official pin coordinates on common/wm.png (320x480) matching base.apk.1.1!
+	type pinMeta struct {
+		name    string
+		x, y    int
+		hasSign bool
+		defMap  int
+	}
+	pins := map[int]pinMeta{
+		1:  {"绝望冰原", 64, 62, true, 35},
+		2:  {"远古森林", 156, 68, true, 20},
+		15: {"玛雅", 262, 58, false, 960},
+		3:  {"圣域遗迹", 88, 148, false, 35},
+		4:  {"太阳城", 162, 128, true, 960},
+		7:  {"月牙山", 252, 168, true, 6},
+		5:  {"世界之门", 140, 206, false, 1},
+		6:  {"精灵森林", 74, 240, true, 2},
+		8:  {"蜀山", 190, 256, false, 4},
+		9:  {"新月古镇", 122, 314, false, 14},
+		10: {"紫禁城", 248, 326, false, 98},
+		16: {"风雪之城", 36, 356, false, 35},
+		11: {"紫云山", 124, 380, true, 3},
+		12: {"失魂沙漠", 236, 404, false, 35},
+	}
+	// Build reverse lookup mapName -> real mapID
+	nameToID := make(map[string]int, len(db.MapNames))
+	for id, nm := range db.MapNames {
+		if nm != "" {
+			if _, exists := nameToID[nm]; !exists {
+				nameToID[nm] = id
+			}
+		}
+	}
+	cleanLabel := func(s string) string {
+		for _, sep := range []string{"（", "("} {
+			for i := 0; i < len(s); i++ {
+				if i+len(sep) <= len(s) && s[i:i+len(sep)] == sep {
+					return s[:i]
+				}
+			}
+		}
+		return s
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var doc struct {
+		Records []WorldMapRegion `json:"records"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return
+	}
+	for i := range doc.Records {
+		reg := doc.Records[i]
+		pm, ok := pins[reg.AreaID]
+		if !ok {
+			continue
+		}
+		reg.Name = pm.name
+		reg.X = pm.x
+		reg.Y = pm.y
+		reg.HasSign = pm.hasSign
+		for j := range reg.Entries {
+			baseName := cleanLabel(reg.Entries[j].Name)
+			if mid, ok := nameToID[baseName]; ok {
+				reg.Entries[j].RealMapID = mid
+			} else if _, exists := db.MapNames[reg.Entries[j].ID]; exists {
+				reg.Entries[j].RealMapID = reg.Entries[j].ID
+			} else {
+				reg.Entries[j].RealMapID = pm.defMap
+			}
+		}
+		db.WorldMaps = append(db.WorldMaps, reg)
+	}
 }
 
 func (db *ContentDB) MapDisplayName(mapID int) string {
