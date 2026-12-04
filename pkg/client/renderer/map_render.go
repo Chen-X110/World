@@ -11,14 +11,16 @@ import (
 
 // MapRenderer renders a parsed assets.GameMap at native 60fps on Metal/DirectX.
 type MapRenderer struct {
-	res      *assets.Resolver
-	curMap   *assets.GameMap
-	images   []*ebiten.Image
-	sprites  []*SpritePlayer
-	miniMap  *ebiten.Image
-	CamX     float64
-	CamY     float64
-	ShowGrid bool
+	res             *assets.Resolver
+	curMap          *assets.GameMap
+	images          []*ebiten.Image
+	sprites         []*SpritePlayer
+	miniMap         *ebiten.Image
+	firstTileLayer  int
+	fallbackTileIdx int
+	CamX            float64
+	CamY            float64
+	ShowGrid        bool
 }
 
 func NewMapRenderer(res *assets.Resolver) *MapRenderer {
@@ -53,6 +55,35 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	mr.images = imgs
 	mr.sprites = sprs
 	mr.miniMap = buildMiniMapImage(m)
+	mr.firstTileLayer = -1
+	mr.fallbackTileIdx = -1
+	for li := range m.Layers {
+		if m.Layers[li].Kind == assets.LayerTile {
+			mr.firstTileLayer = li
+			// Pick most-used valid ground tile as seamless fallback for the 14 maps missing server-streamed tiles
+			counts := make(map[int]int, 64)
+			bestTid, bestCnt := -1, 0
+			for _, row := range m.Layers[li].Tiles {
+				for _, tid16 := range row {
+					tid := int(tid16)
+					if tid < 0 || tid >= len(m.TileSet) {
+						continue
+					}
+					te := m.TileSet[tid]
+					if int(te.MapImgIndex) >= len(imgs) || imgs[te.MapImgIndex] == nil {
+						continue
+					}
+					counts[tid]++
+					if counts[tid] > bestCnt {
+						bestCnt = counts[tid]
+						bestTid = tid
+					}
+				}
+			}
+			mr.fallbackTileIdx = bestTid
+			break
+		}
+	}
 	// Center camera near middle of map
 	mr.CamX = float64(m.Width)/2 - 160
 	mr.CamY = float64(m.Height)/2 - 284
@@ -144,19 +175,55 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 		layer := &m.Layers[li]
 		switch layer.Kind {
 		case assets.LayerTile:
+			isBaseTileLayer := (li == mr.firstTileLayer)
 			for r := startGy; r <= endGy; r++ {
 				row := layer.Tiles[r]
 				dy := float64(r*assets.MapTileSize) + offY
 				for c := startGx; c <= endGx; c++ {
 					tid := int(row[c])
-					if tid < 0 || tid >= len(m.TileSet) {
-						continue
+					var img *ebiten.Image
+					var te assets.TileEntry
+					if tid >= 0 && tid < len(m.TileSet) {
+						te = m.TileSet[tid]
+						if int(te.MapImgIndex) < len(mr.images) {
+							img = mr.images[te.MapImgIndex]
+						}
 					}
-					te := m.TileSet[tid]
-					if int(te.MapImgIndex) >= len(mr.images) {
-						continue
+					// Seamless fallback on base ground layer if a server-only tile is missing
+					// or an isolated empty cell peeks out under a building corner.
+					if img == nil && isBaseTileLayer {
+						fbTid := -1
+						if tid >= 0 {
+							fbTid = mr.fallbackTileIdx
+						} else {
+							// Fill isolated empty ground cell only if bordered by >=2 valid ground cells
+							validNbrs := 0
+							for _, d := range [4][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}} {
+								nr, nc := r+d[0], c+d[1]
+								if nr >= 0 && nr < m.Rows && nc >= 0 && nc < m.Cols {
+									nt := int(layer.Tiles[nr][nc])
+									if nt >= 0 && nt < len(m.TileSet) {
+										nte := m.TileSet[nt]
+										if int(nte.MapImgIndex) < len(mr.images) && mr.images[nte.MapImgIndex] != nil {
+											validNbrs++
+											if fbTid < 0 {
+												fbTid = nt
+											}
+										}
+									}
+								}
+							}
+							if validNbrs < 2 {
+								fbTid = -1
+							}
+						}
+						if fbTid >= 0 && fbTid < len(m.TileSet) {
+							te = m.TileSet[fbTid]
+							if int(te.MapImgIndex) < len(mr.images) {
+								img = mr.images[te.MapImgIndex]
+							}
+						}
 					}
-					img := mr.images[te.MapImgIndex]
 					if img == nil {
 						continue
 					}

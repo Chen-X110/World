@@ -545,8 +545,16 @@ func ParseMapJSON(data []byte, mapID int) (*GameMap, error) {
 				row := make([]int16, cols)
 				for c := 0; c < cols; c++ {
 					idx := r*cols + c
-					if idx < len(rl.Data) && rl.Data[idx] >= 0 {
-						row[c] = int16(rl.Data[idx])
+					if idx < len(rl.Data) {
+						v := rl.Data[idx]
+						if v == -1 || v == 255 {
+							row[c] = -1
+						} else if v < -1 {
+							// Java signed byte (-128..-2) -> unsigned tile index (128..254)
+							row[c] = int16(v + 256)
+						} else {
+							row[c] = int16(v)
+						}
 					} else {
 						row[c] = -1
 					}

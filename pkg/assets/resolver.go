@@ -140,14 +140,20 @@ func (r *Resolver) LoadMapImage(ref MapImageRef) (image.Image, error) {
 		if b, err := r.loader.ReadFile(fmt.Sprintf("%s/maptiles-wire37/%s.png", bundleReleaseRel, ref.Key)); err == nil {
 			return DecodeColorPNG(b, nil)
 		}
+		if b, err := r.loader.ReadFile(fmt.Sprintf("%s/maptiles-extra/%s.png", bundleReleaseRel, ref.Key)); err == nil {
+			return DecodeColorPNG(b, nil)
+		}
 	}
 	if ref.PalID > 0 {
 		if b, err := r.loader.ReadFile(fmt.Sprintf("%s/maptiles/%d_%d.png", bundleReleaseRel, ref.NameID, ref.PalID)); err == nil {
 			return DecodeColorPNG(b, nil)
 		}
+		if b, err := r.loader.ReadFile(fmt.Sprintf("%s/maptiles-extra/%d_%d.png", bundleReleaseRel, ref.NameID, ref.PalID)); err == nil {
+			return DecodeColorPNG(b, nil)
+		}
 	}
 
-	// 2. Base PNG lookup (map/1.pd -> maptiles/ -> maptiles-wire37/)
+	// 2. Base PNG lookup (map/1.pd -> maptiles/ -> maptiles-wire37/ -> maptiles-extra/)
 	var pngBytes []byte
 	if r.mapPack != nil && ref.NameID > 0 && ref.NameID <= 32767 {
 		pngBytes = r.mapPack.Get(int16(ref.NameID))
@@ -159,6 +165,11 @@ func (r *Resolver) LoadMapImage(ref MapImageRef) (image.Image, error) {
 	}
 	if len(pngBytes) == 0 {
 		if b, err := r.loader.ReadFile(fmt.Sprintf("%s/maptiles-wire37/%d.png", bundleReleaseRel, ref.NameID)); err == nil {
+			pngBytes = b
+		}
+	}
+	if len(pngBytes) == 0 {
+		if b, err := r.loader.ReadFile(fmt.Sprintf("%s/maptiles-extra/%d.png", bundleReleaseRel, ref.NameID)); err == nil {
 			pngBytes = b
 		}
 	}
