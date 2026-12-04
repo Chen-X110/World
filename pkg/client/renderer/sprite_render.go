@@ -1,6 +1,8 @@
 package renderer
 
 import (
+	"image"
+
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"worldol-native/pkg/assets"
@@ -13,10 +15,12 @@ type loadedFrag struct {
 	byID    map[int8]int
 }
 
-// SpritePlayer animates a parsed assets.SpriteDef at authentic WorldOL tick cadence (~12Hz logic on 60fps render).
+// SpritePlayer animates a parsed assets.SpriteDef (client ani/ OR 10520 server sprite)
+// or draws a whole-image SimplePNG NPC sprite at 60 FPS.
 type SpritePlayer struct {
 	ID         int
 	Def        *assets.SpriteDef
+	SimpleImg  *ebiten.Image
 	frags      map[int8]*loadedFrag
 	animIdx    int
 	stepIdx    int
@@ -25,14 +29,29 @@ type SpritePlayer struct {
 }
 
 func NewSpritePlayer(res *assets.Resolver, sprID int) (*SpritePlayer, error) {
-	def, err := res.LoadSPR(sprID)
+	bundle, err := res.LoadServerSprite(sprID)
 	if err != nil {
 		return nil, err
 	}
+	if bundle.SimplePNG != nil {
+		return &SpritePlayer{
+			ID:        sprID,
+			SimpleImg: ebiten.NewImageFromImage(bundle.SimplePNG),
+		}, nil
+	}
+	def := bundle.Spr
 	frags := make(map[int8]*loadedFrag, len(def.Fragments))
 	for _, ref := range def.Fragments {
-		goImg, frs, err := res.LoadAniFragment(ref.FileNameID)
-		if err != nil || goImg == nil {
+		var goImg image.Image
+		var frs []assets.FrameRect
+		if sf, ok := bundle.Frags[ref.FileNameID]; ok && sf.Img != nil {
+			goImg = sf.Img
+			frs = sf.Frames
+		} else if img, f, err := res.LoadAniFragment(ref.FileNameID); err == nil && img != nil {
+			goImg = img
+			frs = f
+		}
+		if goImg == nil {
 			continue
 		}
 		byID := make(map[int8]int, len(frs))
@@ -53,20 +72,31 @@ func NewSpritePlayer(res *assets.Resolver, sprID int) (*SpritePlayer, error) {
 	}, nil
 }
 
+func (sp *SpritePlayer) AnimCount() int {
+	if sp == nil || sp.Def == nil {
+		return 0
+	}
+	return len(sp.Def.Animations)
+}
+
 func (sp *SpritePlayer) SetAnimIndex(idx int) {
-	if sp == nil || len(sp.Def.Animations) == 0 {
+	if sp == nil || sp.Def == nil || len(sp.Def.Animations) == 0 {
 		return
 	}
-	sp.animIdx = idx % len(sp.Def.Animations)
-	if sp.animIdx < 0 {
-		sp.animIdx += len(sp.Def.Animations)
+	idx = idx % len(sp.Def.Animations)
+	if idx < 0 {
+		idx += len(sp.Def.Animations)
 	}
+	if sp.animIdx == idx {
+		return
+	}
+	sp.animIdx = idx
 	sp.stepIdx = 0
 	sp.durCounter = 0
 }
 
 func (sp *SpritePlayer) Update() {
-	if sp == nil || len(sp.Def.Animations) == 0 {
+	if sp == nil || sp.Def == nil || len(sp.Def.Animations) == 0 {
 		return
 	}
 	// Classic WorldOL animation ticks at ~12-15 Hz (every 4 frames at 60 FPS)
@@ -95,7 +125,19 @@ func (sp *SpritePlayer) Update() {
 }
 
 func (sp *SpritePlayer) Draw(screen *ebiten.Image, x, y float64, mirror bool) {
-	if sp == nil || len(sp.Def.Frames) == 0 {
+	if sp == nil {
+		return
+	}
+	if sp.SimpleImg != nil {
+		b := sp.SimpleImg.Bounds()
+		tr := uint8(assets.TransNone)
+		if mirror {
+			tr = assets.TransMirror
+		}
+		DrawTransformedRegion(screen, sp.SimpleImg, 0, 0, b.Dx(), b.Dy(), tr, x, y, 33)
+		return
+	}
+	if sp.Def == nil || len(sp.Def.Frames) == 0 {
 		return
 	}
 	frameID := 0

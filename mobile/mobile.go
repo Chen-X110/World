@@ -20,8 +20,8 @@ func Init(bundleResourceDir, documentsDir string) {
 	bootOnce.Do(func() {
 		assetsDir := filepath.Join(bundleResourceDir, "assets_pack")
 		modsDir := filepath.Join(bundleResourceDir, "mods")
-		_ = documentsDir // Phase 2: writable save directory
-		appInst = client.NewApp(assetsDir, modsDir)
+		saveDir := filepath.Join(documentsDir, "saves")
+		appInst = client.NewAppWithSaveDir(assetsDir, modsDir, saveDir)
 		mobile.SetGame(appInst)
 	})
 }

@@ -146,7 +146,25 @@ func (mr *MapRenderer) Update() {
 	}
 }
 
+// WorldEntity represents a live character, NPC, portal, or AI player rendered inside LayerPlayer with Y-sorting.
+type WorldEntity struct {
+	PX, PY    float64
+	Mirror    bool
+	Sprite    *SpritePlayer
+	Label     string
+	SubLabel  string
+	LabelClr  color.RGBA
+	IsPlayer  bool
+	IsPortal  bool
+	IsMonster bool
+	IsAI      bool
+}
+
 func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
+	mr.DrawWorld(screen, viewW, viewH, nil, nil)
+}
+
+func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entities []WorldEntity, destMarker *[2]float64) {
 	m := mr.curMap
 	if m == nil {
 		return
@@ -171,6 +189,63 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 		endGy = m.Rows - 1
 	}
 
+	// Bucket entities by grid row so they Y-sort cleanly with LayerPlayer buildings & trees!
+	var rowEntities map[int][]int
+	if len(entities) > 0 {
+		rowEntities = make(map[int][]int, len(entities))
+		for idx, e := range entities {
+			r := int(e.PY) / assets.MapTileSize
+			if r < 0 {
+				r = 0
+			}
+			if r >= m.Rows {
+				r = m.Rows - 1
+			}
+			rowEntities[r] = append(rowEntities[r], idx)
+		}
+	}
+
+	fb := GetFontBook()
+	entitiesDrawn := false
+
+	drawEntity := func(e *WorldEntity) {
+		sx := e.PX + offX
+		sy := e.PY + offY
+		if sx < -60 || sx > float64(viewW+60) || sy < -80 || sy > float64(viewH+80) {
+			return
+		}
+		// Soft ground shadow ellipse
+		vector.DrawFilledCircle(screen, float32(sx), float32(sy-2), 9, color.RGBA{0, 0, 0, 90}, false)
+		if e.IsPortal {
+			vector.StrokeCircle(screen, float32(sx), float32(sy-8), 11, 2, color.RGBA{80, 220, 255, 200}, false)
+		}
+		if e.Sprite != nil {
+			e.Sprite.Draw(screen, sx, sy, e.Mirror)
+		} else {
+			// Crisp fallback marker if an NPC sprite is unavailable
+			fill := color.RGBA{70, 190, 255, 230}
+			if e.IsMonster {
+				fill = color.RGBA{225, 75, 75, 230}
+			} else if e.IsPortal {
+				fill = color.RGBA{90, 240, 190, 230}
+			} else if e.IsPlayer {
+				fill = color.RGBA{255, 210, 70, 245}
+			}
+			vector.DrawFilledCircle(screen, float32(sx), float32(sy-14), 8, fill, false)
+			vector.StrokeCircle(screen, float32(sx), float32(sy-14), 8, 1.5, color.RGBA{255, 255, 255, 220}, false)
+		}
+		if e.Label != "" {
+			clr := e.LabelClr
+			if clr.A == 0 {
+				clr = color.RGBA{255, 255, 255, 255}
+			}
+			fb.DrawCentered(screen, e.Label, sx, sy-50, 10, clr, color.RGBA{10, 12, 18, 230})
+		}
+		if e.SubLabel != "" {
+			fb.DrawCentered(screen, e.SubLabel, sx, sy-61, 9, color.RGBA{170, 230, 255, 240}, color.RGBA{10, 12, 18, 220})
+		}
+	}
+
 	for li := range m.Layers {
 		layer := &m.Layers[li]
 		switch layer.Kind {
@@ -189,12 +264,9 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 							img = mr.images[te.MapImgIndex]
 						}
 					}
-					// Seamless fallback on base ground layer if a server-only tile is missing
-					// or an isolated empty cell peeks out under a building corner.
 					if img == nil && isBaseTileLayer {
 						fbTid := -1
 						if tid >= 0 {
-							// Prefer nearest valid neighbor tile on the same base layer so local ground shade matches!
 							for rad := 1; rad <= 3 && fbTid < 0; rad++ {
 								for _, d := range [8][2]int{{0, -rad}, {0, rad}, {-rad, 0}, {rad, 0}, {-rad, -rad}, {-rad, rad}, {rad, -rad}, {rad, rad}} {
 									nr, nc := r+d[0], c+d[1]
@@ -214,7 +286,6 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 								fbTid = mr.fallbackTileIdx
 							}
 						} else {
-							// Fill isolated empty ground cell only if bordered by >=2 valid ground cells
 							validNbrs := 0
 							for _, d := range [4][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}} {
 								nr, nc := r+d[0], c+d[1]
@@ -249,6 +320,13 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 					DrawTransformedRegion(screen, img, int(te.CoordX), int(te.CoordY), assets.MapTileSize, assets.MapTileSize, te.Transform, dx, dy, 20)
 				}
 			}
+			// Draw destination path ring right above ground tiles
+			if isBaseTileLayer && destMarker != nil {
+				mx := float32(destMarker[0] + offX)
+				my := float32(destMarker[1] + offY)
+				vector.StrokeCircle(screen, mx, my, 9, 1.5, color.RGBA{100, 255, 160, 220}, false)
+				vector.DrawFilledCircle(screen, mx, my, 3, color.RGBA{100, 255, 160, 180}, false)
+			}
 
 		case assets.LayerPixel:
 			for _, px := range layer.Pixels {
@@ -269,37 +347,47 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 			}
 
 		case assets.LayerPlayer:
+			entitiesDrawn = true
 			rowEnd := endGy + 6
 			if rowEnd >= m.Rows {
 				rowEnd = m.Rows - 1
 			}
 			for r := startGy; r <= rowEnd; r++ {
-				if r < 0 || r >= len(layer.RowObjects) {
-					continue
+				if r >= 0 && r < len(layer.RowObjects) {
+					for _, obj := range layer.RowObjects[r] {
+						dx := float64(obj.CenterX) + offX
+						dy := float64(obj.BottomY) + offY
+						if obj.Transform < 0 {
+							if obj.ImgIndex >= 0 && int(obj.ImgIndex) < len(mr.sprites) && mr.sprites[obj.ImgIndex] != nil {
+								mr.sprites[obj.ImgIndex].Draw(screen, dx, dy, obj.Transform == -1)
+							}
+						} else {
+							if obj.ImgIndex < 0 || int(obj.ImgIndex) >= len(mr.images) {
+								continue
+							}
+							img := mr.images[obj.ImgIndex]
+							if img == nil {
+								continue
+							}
+							b := img.Bounds()
+							if dx+float64(b.Dx()) < 0 || dx-float64(b.Dx()) > float64(viewW) || dy < 0 || dy-float64(b.Dy()) > float64(viewH) {
+								continue
+							}
+							DrawTransformedRegion(screen, img, 0, 0, b.Dx(), b.Dy(), uint8(obj.Transform), dx, dy, 33)
+						}
+					}
 				}
-				for _, obj := range layer.RowObjects[r] {
-					dx := float64(obj.CenterX) + offX
-					dy := float64(obj.BottomY) + offY
-					if obj.Transform < 0 {
-						if obj.ImgIndex >= 0 && int(obj.ImgIndex) < len(mr.sprites) && mr.sprites[obj.ImgIndex] != nil {
-							mr.sprites[obj.ImgIndex].Draw(screen, dx, dy, obj.Transform == -1)
-						}
-					} else {
-						if obj.ImgIndex < 0 || int(obj.ImgIndex) >= len(mr.images) {
-							continue
-						}
-						img := mr.images[obj.ImgIndex]
-						if img == nil {
-							continue
-						}
-						b := img.Bounds()
-						if dx+float64(b.Dx()) < 0 || dx-float64(b.Dx()) > float64(viewW) || dy < 0 || dy-float64(b.Dy()) > float64(viewH) {
-							continue
-						}
-						DrawTransformedRegion(screen, img, 0, 0, b.Dx(), b.Dy(), uint8(obj.Transform), dx, dy, 33)
+				if idxs, ok := rowEntities[r]; ok {
+					for _, idx := range idxs {
+						drawEntity(&entities[idx])
 					}
 				}
 			}
+		}
+	}
+	if !entitiesDrawn && len(entities) > 0 {
+		for i := range entities {
+			drawEntity(&entities[i])
 		}
 	}
 
@@ -314,12 +402,12 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 		}
 	}
 
-	// Draw top-right minimap box (matching official 70x70 minimap)
+	// Draw top-right minimap box (matching official 70x70 minimap) + entity dots
 	if mr.miniMap != nil {
 		const mmSize = 68
 		mmX := float32(viewW - mmSize - 4)
 		mmY := float32(4)
-		vector.DrawFilledRect(screen, mmX-1, mmY-1, mmSize+2, mmSize+2, color.RGBA{255, 255, 255, 200}, false)
+		vector.DrawFilledRect(screen, mmX-1, mmY-1, mmSize+2, mmSize+2, color.RGBA{220, 190, 120, 220}, false)
 		mb := mr.miniMap.Bounds()
 		sx := float64(mmSize) / float64(mb.Dx())
 		sy := float64(mmSize) / float64(mb.Dy())
@@ -327,11 +415,25 @@ func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
 		op.GeoM.Scale(sx, sy)
 		op.GeoM.Translate(float64(mmX), float64(mmY))
 		screen.DrawImage(mr.miniMap, op)
+		// Entity dots on minimap
+		for _, e := range entities {
+			ex := mmX + float32((e.PX/float64(m.Width))*mmSize)
+			ey := mmY + float32((e.PY/float64(m.Height))*mmSize)
+			if e.IsPlayer {
+				vector.DrawFilledCircle(screen, ex, ey, 2.5, color.RGBA{255, 220, 40, 255}, false)
+			} else if e.IsPortal {
+				vector.DrawFilledCircle(screen, ex, ey, 1.8, color.RGBA{70, 240, 255, 240}, false)
+			} else if e.IsAI {
+				vector.DrawFilledCircle(screen, ex, ey, 1.4, color.RGBA{120, 190, 255, 210}, false)
+			} else {
+				vector.DrawFilledCircle(screen, ex, ey, 1.5, color.RGBA{110, 240, 120, 220}, false)
+			}
+		}
 		// Camera viewport indicator on minimap
 		cx := mmX + float32((mr.CamX/float64(m.Width))*mmSize)
 		cy := mmY + float32((mr.CamY/float64(m.Height))*mmSize)
 		cw := float32((float64(viewW) / float64(m.Width)) * mmSize)
 		ch := float32((float64(viewH) / float64(m.Height)) * mmSize)
-		vector.StrokeRect(screen, cx, cy, cw, ch, 1, color.RGBA{80, 230, 255, 220}, false)
+		vector.StrokeRect(screen, cx, cy, cw, ch, 1, color.RGBA{80, 230, 255, 190}, false)
 	}
 }

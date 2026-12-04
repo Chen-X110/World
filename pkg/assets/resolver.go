@@ -28,6 +28,11 @@ type Resolver struct {
 	fonts      map[int]*PixelFont
 	maps       map[int]*GameMap
 	mapNames   map[int]string
+
+	srvSprIndexed  bool
+	srvSprPaths    map[int]string
+	srvSimplePaths map[int]string
+	srvFramePaths  map[int]string
 }
 
 func NewResolver(loader *Loader) *Resolver {
