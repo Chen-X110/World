@@ -1,11 +1,13 @@
 {
-    "generatedAtUtc":  "2026-12-04T04:05:13.2892806Z",
+    "generatedAtUtc":  "2026-12-04T06:39:27.4760832Z",
     "officialSource":  "MMOClient_good_13_a_.apk (v37.1)",
     "baseSource":  "base.apk.1.1 (v36.7)",
-    "officialFiles":  9165,
-    "baseAniFallback":  34,
+    "officialFiles":  7051,
+    "officialNhpSkipped":  2114,
+    "basePngFallback":  1995,
+    "baseAniFallback":  24,
     "baseBundleFiles":  8430,
     "baseGmFiles":  4,
-    "totalFiles":  17633,
-    "totalSizeMB":  149.23
+    "totalFiles":  17504,
+    "totalSizeMB":  146.05
 }

@@ -1,0 +1,135 @@
+package renderer
+
+import (
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"worldol-native/pkg/assets"
+)
+
+type loadedFrag struct {
+	localID int8
+	img     *ebiten.Image
+	frames  []assets.FrameRect
+	byID    map[int8]int
+}
+
+// SpritePlayer animates a parsed assets.SpriteDef at authentic WorldOL tick cadence (~12Hz logic on 60fps render).
+type SpritePlayer struct {
+	ID         int
+	Def        *assets.SpriteDef
+	frags      map[int8]*loadedFrag
+	animIdx    int
+	stepIdx    int
+	durCounter int
+	subTick    int
+}
+
+func NewSpritePlayer(res *assets.Resolver, sprID int) (*SpritePlayer, error) {
+	def, err := res.LoadSPR(sprID)
+	if err != nil {
+		return nil, err
+	}
+	frags := make(map[int8]*loadedFrag, len(def.Fragments))
+	for _, ref := range def.Fragments {
+		goImg, frs, err := res.LoadAniFragment(ref.FileNameID)
+		if err != nil || goImg == nil {
+			continue
+		}
+		byID := make(map[int8]int, len(frs))
+		for idx, fr := range frs {
+			byID[int8(fr.Index)] = idx
+		}
+		frags[ref.LocalID] = &loadedFrag{
+			localID: ref.LocalID,
+			img:     ebiten.NewImageFromImage(goImg),
+			frames:  frs,
+			byID:    byID,
+		}
+	}
+	return &SpritePlayer{
+		ID:    sprID,
+		Def:   def,
+		frags: frags,
+	}, nil
+}
+
+func (sp *SpritePlayer) SetAnimIndex(idx int) {
+	if sp == nil || len(sp.Def.Animations) == 0 {
+		return
+	}
+	sp.animIdx = idx % len(sp.Def.Animations)
+	if sp.animIdx < 0 {
+		sp.animIdx += len(sp.Def.Animations)
+	}
+	sp.stepIdx = 0
+	sp.durCounter = 0
+}
+
+func (sp *SpritePlayer) Update() {
+	if sp == nil || len(sp.Def.Animations) == 0 {
+		return
+	}
+	// Classic WorldOL animation ticks at ~12-15 Hz (every 4 frames at 60 FPS)
+	sp.subTick++
+	if sp.subTick < 4 {
+		return
+	}
+	sp.subTick = 0
+
+	anim := sp.Def.Animations[sp.animIdx]
+	if len(anim.Steps) == 0 {
+		return
+	}
+	if sp.stepIdx >= len(anim.Steps) {
+		sp.stepIdx = 0
+	}
+	dur := int(anim.Steps[sp.stepIdx].Duration)
+	if dur <= 0 {
+		dur = 1
+	}
+	sp.durCounter++
+	if sp.durCounter >= dur {
+		sp.durCounter = 0
+		sp.stepIdx = (sp.stepIdx + 1) % len(anim.Steps)
+	}
+}
+
+func (sp *SpritePlayer) Draw(screen *ebiten.Image, x, y float64, mirror bool) {
+	if sp == nil || len(sp.Def.Frames) == 0 {
+		return
+	}
+	frameID := 0
+	if len(sp.Def.Animations) > 0 {
+		anim := sp.Def.Animations[sp.animIdx]
+		if len(anim.Steps) > 0 {
+			frameID = int(anim.Steps[sp.stepIdx%len(anim.Steps)].FrameID)
+		}
+	}
+	if frameID < 0 || frameID >= len(sp.Def.Frames) {
+		return
+	}
+	frame := sp.Def.Frames[frameID]
+	for _, part := range frame.Parts {
+		lf := sp.frags[part.FrLocalID]
+		if lf == nil || lf.img == nil {
+			continue
+		}
+		fIdx, ok := lf.byID[part.PieceID]
+		if !ok {
+			if len(lf.frames) == 1 {
+				fIdx = 0
+			} else {
+				continue
+			}
+		}
+		fr := lf.frames[fIdx]
+		px := x + float64(part.CenterX)
+		tr := part.Transform
+		if mirror {
+			px = x - float64(part.CenterX) - float64(fr.W&1)
+			tr = assets.MirrorTransform(tr)
+		}
+		py := y + float64(part.CenterY)
+		DrawTransformedRegion(screen, lf.img, int(fr.X), int(fr.Y), int(fr.W), int(fr.H), tr, px, py, 3)
+	}
+}
