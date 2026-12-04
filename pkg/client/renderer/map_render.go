@@ -17,6 +17,8 @@ type MapRenderer struct {
 	images          []*ebiten.Image
 	sprites         []*SpritePlayer
 	miniMap         *ebiten.Image
+	miniSpaceX      int
+	miniSpaceY      int
 	firstTileLayer  int
 	fallbackTileIdx int
 	CamX            float64
@@ -35,11 +37,9 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	if err != nil {
 		return err
 	}
-	goImgs := make([]image.Image, len(m.Images))
 	imgs := make([]*ebiten.Image, len(m.Images))
 	for i, ref := range m.Images {
 		if goImg, err := mr.res.LoadMapImage(ref); err == nil && goImg != nil {
-			goImgs[i] = goImg
 			imgs[i] = ebiten.NewImageFromImage(goImg)
 		}
 	}
@@ -57,7 +57,7 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	mr.curMap = m
 	mr.images = imgs
 	mr.sprites = sprs
-	mr.miniMap = buildMiniMapImage(m, goImgs)
+	mr.miniMap, mr.miniSpaceX, mr.miniSpaceY = buildMiniMapImage(m)
 	mr.firstTileLayer = -1
 	mr.fallbackTileIdx = -1
 	for li := range m.Layers {
@@ -94,54 +94,54 @@ func (mr *MapRenderer) LoadMap(mapID int) error {
 	return nil
 }
 
-// buildMiniMapImage renders an authentic painted color thumbnail of the map
-// (matching GameMap.drawSmallMap in base.apk.1.1: 2x2 px per tile sampled from real tile layers).
-func buildMiniMapImage(m *assets.GameMap, goImgs []image.Image) *ebiten.Image {
-	w := m.Cols * 2
-	h := m.Rows * 2
-	if w <= 0 || h <= 0 {
-		return nil
+const smallMapViewport = 70
+
+// buildMiniMapImage reproduces com.hz.map.GameMap.createSimpleSamllMap 1:1 from base.apk.1.1:
+// 2x2 px per grid cell with exact translucent warm earth ARGB colors:
+//   blocked:  0xD5635148 (A=213, R=99,  G=81,  B=72)
+//   walkable: 0xD5988B69 (A=213, R=152, G=139, B=105)
+// Zero black blocks, zero missing-tile gaps, matching live MuMu base.apk.1.1!
+func buildMiniMapImage(m *assets.GameMap) (*ebiten.Image, int, int) {
+	w := m.Cols*2 + 4
+	h := m.Rows*2 + 4
+	if m.Cols <= 0 || m.Rows <= 0 {
+		return nil, 2, 2
+	}
+	spaceX, spaceY := 2, 2
+	if w < smallMapViewport {
+		spaceX = (smallMapViewport-w)/2 + 2
+		w = smallMapViewport
+	}
+	if h < smallMapViewport {
+		spaceY += (smallMapViewport - h) / 2
+		h = smallMapViewport
 	}
 	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
-	for i := 0; i < len(rgba.Pix); i += 4 {
-		rgba.Pix[i] = 36
-		rgba.Pix[i+1] = 44
-		rgba.Pix[i+2] = 56
-		rgba.Pix[i+3] = 255
-	}
-	for li := range m.Layers {
-		L := &m.Layers[li]
-		if L.Kind != assets.LayerTile {
-			continue
+	// Convert NRGBA -> premultiplied RGBA once for fast pixel writes
+	blocked := color.RGBAModel.Convert(color.NRGBA{R: 99, G: 81, B: 72, A: 213}).(color.RGBA)
+	walkable := color.RGBAModel.Convert(color.NRGBA{R: 152, G: 139, B: 105, A: 213}).(color.RGBA)
+
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			rgba.SetRGBA(x, y, blocked)
 		}
-		for r := 0; r < m.Rows; r++ {
-			for c := 0; c < m.Cols; c++ {
-				tid := int(L.Tiles[r][c])
-				if tid < 0 || tid >= len(m.TileSet) {
-					continue
-				}
-				te := m.TileSet[tid]
-				if int(te.MapImgIndex) >= len(goImgs) || goImgs[te.MapImgIndex] == nil {
-					continue
-				}
-				src := goImgs[te.MapImgIndex]
-				sb := src.Bounds()
+	}
+	for r := 0; r < m.Rows; r++ {
+		for c := 0; c < m.Cols; c++ {
+			if m.IsCanPass(c, r) {
+				bx := spaceX + c*2
+				by := spaceY + r*2
 				for dy := 0; dy < 2; dy++ {
 					for dx := 0; dx < 2; dx++ {
-						sx := sb.Min.X + int(te.CoordX) + dx*12 + 6
-						sy := sb.Min.Y + int(te.CoordY) + dy*12 + 6
-						if sx >= sb.Min.X && sx < sb.Max.X && sy >= sb.Min.Y && sy < sb.Max.Y {
-							cr, cg, cb, ca := src.At(sx, sy).RGBA()
-							if ca > 0x4000 {
-								rgba.SetRGBA(c*2+dx, r*2+dy, color.RGBA{uint8(cr >> 8), uint8(cg >> 8), uint8(cb >> 8), 255})
-							}
+						if bx+dx < w && by+dy < h {
+							rgba.SetRGBA(bx+dx, by+dy, walkable)
 						}
 					}
 				}
 			}
 		}
 	}
-	return ebiten.NewImageFromImage(rgba)
+	return ebiten.NewImageFromImage(rgba), spaceX, spaceY
 }
 
 func (mr *MapRenderer) ClampCamera(viewW, viewH int) {
@@ -451,66 +451,143 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, atlas *UIAtlas, viewW, vi
 		}
 	}
 
-	// Draw top-right minimap box (matching base.apk.1.1: 70x70 painted terrain + common/4.png official icons!)
+	// Draw top-right minimap box (1:1 with GameMap.drawSmallMap in base.apk.1.1:
+	// 70x70 scrolling translucent warm-earth map, 1px black outer + 1px white inner border, clipped common/4.png icons!)
 	if mr.miniMap != nil {
-		const mmSize = 70
-		mmX := float32(viewW - mmSize - 2)
-		mmY := float32(2)
-		vector.DrawFilledRect(screen, mmX-1, mmY-1, mmSize+2, mmSize+2, color.RGBA{235, 235, 235, 220}, false)
-		mb := mr.miniMap.Bounds()
-		sx := float64(mmSize) / float64(mb.Dx())
-		sy := float64(mmSize) / float64(mb.Dy())
-		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Scale(sx, sy)
-		op.GeoM.Translate(float64(mmX), float64(mmY))
-		screen.DrawImage(mr.miniMap, op)
+		const mmSize = smallMapViewport
+		mmX := viewW - mmSize - 2
+		mmY := 2
+		// Outer 1px black border + inner 1px white border (GameMap.java:531-534)
+		vector.StrokeRect(screen, float32(mmX-2)+0.5, float32(mmY-2)+0.5, float32(mmSize+3), float32(mmSize+3), 1, color.RGBA{0, 0, 0, 255}, false)
+		vector.StrokeRect(screen, float32(mmX-1)+0.5, float32(mmY-1)+0.5, float32(mmSize+1), float32(mmSize+1), 1, color.RGBA{255, 255, 255, 255}, false)
 
-		// Official common/4.png minimap icons (0:?, 1:!, 2:player arrow, 3:monster, 4:portal, 7:NPC green dot)
+		mb := mr.miniMap.Bounds()
+		mmW := mb.Dx()
+		mmH := mb.Dy()
+
 		var playerEnt *WorldEntity
 		for i := range entities {
-			e := &entities[i]
-			if e.IsPlayer {
-				playerEnt = e
-				continue
-			}
-			ex := float64(mmX) + (e.PX/float64(m.Width))*mmSize
-			ey := float64(mmY) + (e.PY/float64(m.Height))*mmSize
-			if atlas != nil {
-				if e.IsPortal {
-					atlas.DrawFrame(screen, 4, 4, ex, ey, assets.TransNone, 3)
-				} else if e.IsMonster {
-					atlas.DrawFrame(screen, 4, 3, ex, ey, assets.TransNone, 3)
-				} else if !e.IsAI {
-					atlas.DrawFrame(screen, 4, 7, ex, ey, assets.TransNone, 3)
-					if e.QuestSign == 1 {
-						atlas.DrawFrame(screen, 4, 1, ex, ey-4, assets.TransNone, 3)
-					} else if e.QuestSign == 3 {
-						atlas.DrawFrame(screen, 4, 0, ex, ey-4, assets.TransNone, 3)
-					}
-				}
-			} else if !e.IsAI {
-				vector.DrawFilledCircle(screen, float32(ex), float32(ey), 1.6, color.RGBA{110, 240, 120, 220}, false)
+			if entities[i].IsPlayer {
+				playerEnt = &entities[i]
+				break
 			}
 		}
+
+		// Compute scroll offset centered on player grid (gx*2, gy*2) or camera center (GameMap.java:536-554)
+		focusGX := int(mr.CamX+float64(viewW)/2) / assets.MapTileSize
+		focusGY := int(mr.CamY+float64(viewH)/2) / assets.MapTileSize
 		if playerEnt != nil {
-			px := float64(mmX) + (playerEnt.PX/float64(m.Width))*mmSize
-			py := float64(mmY) + (playerEnt.PY/float64(m.Height))*mmSize
-			if atlas != nil {
-				tr := uint8(assets.TransNone)
-				if playerEnt.Mirror {
-					tr = assets.TransRot270
-				}
-				atlas.DrawFrame(screen, 4, 2, px, py, tr, 3)
+			focusGX = int(playerEnt.PX) / assets.MapTileSize
+			focusGY = int(playerEnt.PY) / assets.MapTileSize
+		}
+		cx := mr.miniSpaceX + focusGX*2
+		cy := mr.miniSpaceY + focusGY*2
+		half := mmSize / 2
+		srcX := 0
+		if cx > half {
+			if cx+half >= mmW {
+				srcX = mmW - mmSize
 			} else {
-				vector.DrawFilledCircle(screen, float32(px), float32(py), 2.5, color.RGBA{80, 235, 255, 255}, false)
+				srcX = cx - half
+			}
+		}
+		if srcX < 0 {
+			srcX = 0
+		}
+		srcY := 0
+		if cy > half {
+			if cy+half >= mmH {
+				srcY = mmH - mmSize
+			} else {
+				srcY = cy - half
+			}
+		}
+		if srcY < 0 {
+			srcY = 0
+		}
+		cropW := mmSize
+		if srcX+cropW > mmW {
+			cropW = mmW - srcX
+		}
+		cropH := mmSize
+		if srcY+cropH > mmH {
+			cropH = mmH - srcY
+		}
+
+		// Draw clipped 70x70 sub-region of the translucent minimap
+		if cropW > 0 && cropH > 0 {
+			sub := mr.miniMap.SubImage(image.Rect(srcX, srcY, srcX+cropW, srcY+cropH)).(*ebiten.Image)
+			op := &ebiten.DrawImageOptions{}
+			op.GeoM.Translate(float64(mmX), float64(mmY))
+			op.Filter = ebiten.FilterNearest
+			screen.DrawImage(sub, op)
+		}
+
+		// Grid origin on screen (matches GameMap.java i20 = width + mapSpaceX, i21 = height + mapSpaceY)
+		origX := mmX - srcX + mr.miniSpaceX
+		origY := mmY - srcY + mr.miniSpaceY
+		inBox := func(px, py int) bool {
+			return px >= mmX+2 && px < mmX+mmSize-2 && py >= mmY+2 && py < mmY+mmSize-2
+		}
+
+		// Official common/4.png minimap icons (0:?, 1:!, 2:player arrow, 3:monster, 4:portal, 7:NPC green dot)
+		for i := range entities {
+			e := &entities[i]
+			if e.IsPlayer || e.IsAI {
+				continue
+			}
+			gx2 := origX + (int(e.PX)/assets.MapTileSize)*2
+			gy2 := origY + (int(e.PY)/assets.MapTileSize)*2
+			if !inBox(gx2, gy2) {
+				continue
+			}
+			if atlas != nil {
+				if e.IsPortal {
+					atlas.DrawFrame(screen, 4, 4, float64(gx2), float64(gy2), assets.TransNone, 3)
+				} else if e.IsMonster {
+					atlas.DrawFrame(screen, 4, 3, float64(gx2), float64(gy2), assets.TransNone, 3)
+				} else {
+					atlas.DrawFrame(screen, 4, 7, float64(gx2), float64(gy2), assets.TransNone, 3)
+					if e.QuestSign == 1 {
+						atlas.DrawFrame(screen, 4, 1, float64(gx2), float64(gy2-3), assets.TransNone, 3)
+					} else if e.QuestSign == 3 {
+						atlas.DrawFrame(screen, 4, 0, float64(gx2), float64(gy2-3), assets.TransNone, 3)
+					}
+				}
+			} else {
+				vector.DrawFilledCircle(screen, float32(gx2), float32(gy2), 1.6, color.RGBA{110, 240, 120, 220}, false)
+			}
+		}
+
+		if playerEnt != nil {
+			px := origX + focusGX*2
+			py := origY + focusGY*2
+			if inBox(px, py) {
+				if atlas != nil {
+					// GameMap.java:623-640 direction arrow transform
+					var tr uint8 = assets.TransNone
+					switch playerEnt.Dir {
+					case 0: // right
+						tr = assets.TransRot90
+					case 1: // left
+						tr = assets.TransRot270
+					case 3: // up
+						tr = assets.TransRot180
+					default: // down
+						tr = assets.TransNone
+					}
+					atlas.DrawFrame(screen, 4, 2, float64(px), float64(py), tr, 3)
+				} else {
+					vector.DrawFilledCircle(screen, float32(px), float32(py), 2.5, color.RGBA{80, 235, 255, 255}, false)
+				}
 			}
 		}
 		if showCamBox {
-			cx := mmX + float32((mr.CamX/float64(m.Width))*mmSize)
-			cy := mmY + float32((mr.CamY/float64(m.Height))*mmSize)
-			cw := float32((float64(viewW) / float64(m.Width)) * mmSize)
-			ch := float32((float64(viewH) / float64(m.Height)) * mmSize)
-			vector.StrokeRect(screen, cx, cy, cw, ch, 1, color.RGBA{80, 230, 255, 190}, false)
+			cx0 := float32(origX) + float32(mr.CamX/float64(assets.MapTileSize)*2)
+			cy0 := float32(origY) + float32(mr.CamY/float64(assets.MapTileSize)*2)
+			cw := float32(float64(viewW) / float64(assets.MapTileSize) * 2)
+			ch := float32(float64(viewH) / float64(assets.MapTileSize) * 2)
+			vector.StrokeRect(screen, cx0, cy0, cw, ch, 1, color.RGBA{80, 230, 255, 190}, false)
 		}
 	}
 }

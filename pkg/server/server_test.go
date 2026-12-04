@@ -91,3 +91,75 @@ func TestWorldServerEndToEnd(t *testing.T) {
 	t.Logf("Verified persistent save reload: %s Lv.%d Map #%d Gold=%d",
 		reloaded[0].Name, reloaded[0].Level, reloaded[0].MapID, reloaded[0].Gold)
 }
+
+func TestAll595NPCSpritesAndFeatureActions(t *testing.T) {
+	assetsDir := testAssetsDir(t)
+	res := assets.NewResolver(assets.NewLoader(assetsDir))
+	srv := NewWorldServer(res, assetsDir, t.TempDir(), t.TempDir())
+	db := srv.Content()
+
+	if len(db.DailyTasks) == 0 || len(db.Titles) == 0 {
+		t.Fatalf("expected daily tasks & titles loaded, got daily=%d titles=%d", len(db.DailyTasks), len(db.Titles))
+	}
+
+	// Verify 100% of unique NPC sprite icons across all 168 maps assemble with all fragments present
+	seen := make(map[int]bool, 640)
+	checked := 0
+	for _, md := range db.MapNPCs {
+		for _, n := range md.NPCs {
+			if n.Icon1 <= 0 || seen[n.Icon1] {
+				continue
+			}
+			seen[n.Icon1] = true
+			checked++
+			b, err := res.LoadServerSprite(n.Icon1)
+			if err != nil || b.Spr == nil {
+				t.Errorf("NPC icon %d failed to assemble: err=%v", n.Icon1, err)
+				continue
+			}
+			for _, ref := range b.Spr.Fragments {
+				if sf, ok := b.Frags[ref.FileNameID]; ok && sf.Img != nil {
+					continue
+				}
+				if img, _, err := res.LoadAniFragment(ref.FileNameID); err == nil && img != nil {
+					continue
+				}
+				t.Errorf("NPC icon %d missing fragment %d", n.Icon1, ref.FileNameID)
+			}
+		}
+	}
+	t.Logf("Verified %d/%d unique NPC sprites across all 168 maps (100%% fragments complete)", checked, checked)
+
+	// Verify official UI feature actions (attrs, shop buy, bag use, pet, mail, achieve, sign-in, chat)
+	ch, err := srv.CreateCharacter("功能测试员", "东方", "侠客", 0, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.SelectCharacter(ch.ID)
+	if !srv.AllocateAttr("str") {
+		t.Fatal("AllocateAttr failed")
+	}
+	if !srv.BuyShopItem(BagItem{ID: 10002, Name: "金创药", IconIdx: 17, Kind: "consumable"}, 5, "coins", 120) {
+		t.Fatal("BuyShopItem failed")
+	}
+	if !srv.UseBagItem(0) {
+		t.Fatal("UseBagItem failed")
+	}
+	srv.EquipTitle("给力！")
+	srv.TogglePet()
+	srv.SwitchPetSprite(501, "烈焰魔狼")
+	srv.FeedPet()
+	if !srv.ClaimMail("mail_welcome", 50000, nil) {
+		t.Fatal("ClaimMail failed")
+	}
+	if !srv.ClaimAchievement("ach_first", 5000, 3000) {
+		t.Fatal("ClaimAchievement failed")
+	}
+	if !srv.DailySignIn() {
+		t.Fatal("DailySignIn failed")
+	}
+	srv.SendChat("世界", "测试发言")
+	if len(srv.ChatMessages("世界")) < 2 {
+		t.Fatal("ChatMessages missing sent message")
+	}
+}

@@ -39,11 +39,12 @@ func (r *Resolver) initServerSpriteIndex() {
 	r.srvFramePaths = make(map[int]string, 512)
 
 	root := r.loader.Root()
-	// Scan in priority order: sprites/raw (real37 > h5sprites > ani3701) & sjolani/raw
+	// Scan in priority order: sprites/raw (real37 > h5sprites > ani3701), ani3701/raw, h5sprites/raw, sjolani/raw
 	scanDirs := []string{
 		filepath.Join(root, filepath.FromSlash(bundleReleaseRel+"/sprites/raw")),
-		filepath.Join(root, filepath.FromSlash(bundleReleaseRel+"/sjolani/raw")),
+		filepath.Join(root, filepath.FromSlash(bundleReleaseRel+"/ani3701/raw")),
 		filepath.Join(root, filepath.FromSlash(bundleReleaseRel+"/h5sprites/raw")),
+		filepath.Join(root, filepath.FromSlash(bundleReleaseRel+"/sjolani/raw")),
 	}
 	for _, dir := range scanDirs {
 		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -60,6 +61,13 @@ func (r *Resolver) initServerSpriteIndex() {
 				}
 			} else if strings.HasPrefix(name, "sprite_") && strings.HasSuffix(name, "_10520.bin") {
 				idStr := strings.TrimSuffix(strings.TrimPrefix(name, "sprite_"), "_10520.bin")
+				if id, err := strconv.Atoi(idStr); err == nil {
+					if _, exists := r.srvSprPaths[id]; !exists {
+						r.srvSprPaths[id] = path
+					}
+				}
+			} else if strings.HasPrefix(name, "ani_") && strings.HasSuffix(name, "_10520.bin") {
+				idStr := strings.TrimSuffix(strings.TrimPrefix(name, "ani_"), "_10520.bin")
 				if id, err := strconv.Atoi(idStr); err == nil {
 					if _, exists := r.srvSprPaths[id]; !exists {
 						r.srvSprPaths[id] = path
@@ -206,21 +214,12 @@ func (r *Resolver) LoadServerSprite(id int) (*ServerSpriteBundle, error) {
 		return &ServerSpriteBundle{Spr: sp}, nil
 	}
 
-	// 2. Try simple whole-image PNG (sjolani/raw/simple_<id>.png) — super crisp and fast for NPCs!
+	// 2. Prioritize materialized 10520 server sprite binary (assembled animation!) BEFORE simple_<id>.png!
 	r.mu.RLock()
 	simplePath := r.srvSimplePaths[id]
 	sprPath := r.srvSprPaths[id]
 	r.mu.RUnlock()
 
-	if simplePath != "" {
-		if raw, err := os.ReadFile(simplePath); err == nil {
-			if img, err := DecodeColorPNG(raw, nil); err == nil {
-				return &ServerSpriteBundle{SimplePNG: img}, nil
-			}
-		}
-	}
-
-	// 3. Try materialized 10520 server sprite binary
 	if sprPath != "" {
 		raw, err := os.ReadFile(sprPath)
 		if err == nil {
@@ -228,7 +227,6 @@ func (r *Resolver) LoadServerSprite(id int) (*ServerSpriteBundle, error) {
 			if err == nil {
 				sp, frags, err := parse10520Binary(inflated, id)
 				if err == nil && sp != nil {
-					// Also resolve any external frame_<fid>.bin referenced by sp.Fragments
 					for _, ref := range sp.Fragments {
 						if _, ok := frags[ref.FileNameID]; ok {
 							continue
@@ -250,6 +248,15 @@ func (r *Resolver) LoadServerSprite(id int) (*ServerSpriteBundle, error) {
 					}
 					return &ServerSpriteBundle{Spr: sp, Frags: frags}, nil
 				}
+			}
+		}
+	}
+
+	// 3. Fallback to simple whole-image PNG ONLY if no 10520 assembled sprite exists
+	if simplePath != "" {
+		if raw, err := os.ReadFile(simplePath); err == nil {
+			if img, err := DecodeColorPNG(raw, nil); err == nil {
+				return &ServerSpriteBundle{SimplePNG: img}, nil
 			}
 		}
 	}

@@ -78,14 +78,36 @@ type ExpLevelSpec struct {
 	AttrPoints   int   `json:"attributePointsOnUpgrade"`
 }
 
+type DailyTaskDef struct {
+	Name          string `json:"name"`
+	ProposalLevel int    `json:"proposalLevel"`
+	FrequencyMax  int    `json:"frequencyMax"`
+	MapID         int    `json:"mapId"`
+	PX            int    `json:"px"`
+	PY            int    `json:"py"`
+	NPCID         int    `json:"npcID"`
+	H5TypeName    string `json:"h5TypeName"`
+}
+
+type TitleDef struct {
+	ID     int    `json:"id"`
+	Name   string `json:"name"`
+	Power1 int    `json:"power1"`
+	Value1 int    `json:"value1"`
+	Power2 int    `json:"power2"`
+	Value2 int    `json:"value2"`
+}
+
 // ContentDB holds read-only game content loaded directly from assets_pack/bundle/.
 type ContentDB struct {
-	MapNames  map[int]string
-	MapNPCs   map[int]*MapNPCData
-	AIRoster  map[int]AIRosterEntry
-	AISpawns  map[int][]AISpawnSpec
-	ExpCurve  map[int]ExpLevelSpec
-	TotalNPCs int
+	MapNames   map[int]string
+	MapNPCs    map[int]*MapNPCData
+	AIRoster   map[int]AIRosterEntry
+	AISpawns   map[int][]AISpawnSpec
+	ExpCurve   map[int]ExpLevelSpec
+	DailyTasks []DailyTaskDef
+	Titles     []TitleDef
+	TotalNPCs  int
 }
 
 func LoadContentDB(assetsDir string) *ContentDB {
@@ -186,6 +208,26 @@ func LoadContentDB(assetsDir string) *ContentDB {
 			for _, lv := range doc.Levels {
 				db.ExpCurve[lv.Level] = lv
 			}
+		}
+	}
+
+	// 5. daily/tasks.json (official daily activity board)
+	if raw, err := os.ReadFile(filepath.Join(base, "daily", "tasks.json")); err == nil {
+		var doc struct {
+			Tasks []DailyTaskDef `json:"tasks"`
+		}
+		if json.Unmarshal(raw, &doc) == nil {
+			db.DailyTasks = doc.Tasks
+		}
+	}
+
+	// 6. titles/titles.json (official title catalogue)
+	if raw, err := os.ReadFile(filepath.Join(base, "titles", "titles.json")); err == nil {
+		var doc struct {
+			Titles []TitleDef `json:"titles"`
+		}
+		if json.Unmarshal(raw, &doc) == nil {
+			db.Titles = doc.Titles
 		}
 	}
 

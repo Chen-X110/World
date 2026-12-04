@@ -239,7 +239,9 @@ func (r *Resolver) LoadUI(id int) (*UIFile, error) {
 // LoadSPR loads a sprite definition by numeric ID from ani/ani2/ or ani/*.pd offset packs.
 func (r *Resolver) LoadSPR(id int) (*SpriteDef, error) {
 	var raw []byte
-	if b, err := r.loader.ReadFile(fmt.Sprintf("ani/ani2/%d.spr", id)); err == nil {
+	if b, err := r.loader.ReadFile(fmt.Sprintf("ani/ani2/sprite_%d.spr", id)); err == nil {
+		raw = b
+	} else if b, err := r.loader.ReadFile(fmt.Sprintf("ani/ani2/%d.spr", id)); err == nil {
 		raw = b
 	} else if b, err := r.loader.ReadFile(fmt.Sprintf("ani/%d.spr", id)); err == nil {
 		raw = b

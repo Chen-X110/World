@@ -17,40 +17,57 @@ var RacePresets = []RacePreset{
 }
 
 type BagItem struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Count int    `json:"count"`
+	ID      int    `json:"id"`
+	Name    string `json:"name"`
+	Count   int    `json:"count"`
+	IconIdx int    `json:"iconIdx,omitempty"` // common/1.png frame index
+	Kind    string `json:"kind,omitempty"`    // consumable / equip / material
+	Desc    string `json:"desc,omitempty"`
+}
+
+type ChatMessage struct {
+	Channel string // "世界", "当前", "系统"
+	Sender  string
+	Text    string
 }
 
 type Character struct {
-	ID        int       `json:"id"`
-	Name      string    `json:"name"`
-	Race      string    `json:"race"`
-	Job       string    `json:"job"`
-	Sex       int       `json:"sex"` // 0=男(SPR 100), 1=女(SPR 300)
-	SprID     int       `json:"sprId"`
-	Level     int       `json:"level"`
-	Exp       int64     `json:"exp"`
-	MaxExp    int64     `json:"maxExp"`
-	HP        int       `json:"hp"`
-	MaxHP     int       `json:"maxHp"`
-	MP        int       `json:"mp"`
-	MaxMP     int       `json:"maxMp"`
-	Str       int       `json:"str"`
-	Con       int       `json:"con"`
-	Int       int       `json:"int"`
-	Agi       int       `json:"agi"`
-	SkillPts  int       `json:"skillPts"`
-	AttrPts   int       `json:"attrPts"`
-	Gold      int64     `json:"gold"`
-	Silver    int64     `json:"silver"`
-	Coins     int64     `json:"coins"`
-	MapID     int       `json:"mapId"`
-	GX        int       `json:"gx"`
-	GY        int       `json:"gy"`
-	Dir       int       `json:"dir"` // 0=left, 1=right, 2=up, 3=down
-	Inventory []BagItem `json:"inventory"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID              int             `json:"id"`
+	Name            string          `json:"name"`
+	Race            string          `json:"race"`
+	Job             string          `json:"job"`
+	Sex             int             `json:"sex"` // 0=男(SPR 100), 1=女(SPR 300)
+	SprID           int             `json:"sprId"`
+	Level           int             `json:"level"`
+	Exp             int64           `json:"exp"`
+	MaxExp          int64           `json:"maxExp"`
+	HP              int             `json:"hp"`
+	MaxHP           int             `json:"maxHp"`
+	MP              int             `json:"mp"`
+	MaxMP           int             `json:"maxMp"`
+	Str             int             `json:"str"`
+	Con             int             `json:"con"`
+	Int             int             `json:"int"`
+	Agi             int             `json:"agi"`
+	SkillPts        int             `json:"skillPts"`
+	AttrPts         int             `json:"attrPts"`
+	Gold            int64           `json:"gold"`
+	Silver          int64           `json:"silver"`
+	Coins           int64           `json:"coins"`
+	MapID           int             `json:"mapId"`
+	GX              int             `json:"gx"`
+	GY              int             `json:"gy"`
+	Dir             int             `json:"dir"` // 0=right, 1=left, 2=down, 3=up
+	Inventory       []BagItem       `json:"inventory"`
+	ActiveTitle     string          `json:"activeTitle,omitempty"`
+	PetName         string          `json:"petName,omitempty"`
+	PetSprID        int             `json:"petSprId,omitempty"`
+	PetActive       bool            `json:"petActive,omitempty"`
+	PetLevel        int             `json:"petLevel,omitempty"`
+	ClaimedMails    map[string]bool `json:"claimedMails,omitempty"`
+	ClaimedAchieves map[string]bool `json:"claimedAchieves,omitempty"`
+	SignedDays      int             `json:"signedDays,omitempty"`
+	CreatedAt       time.Time       `json:"createdAt"`
 }
 
 type AccountSave struct {

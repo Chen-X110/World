@@ -30,6 +30,7 @@ type WorldServer struct {
 	rng        *rand.Rand
 	notice     string
 	noticeAt   time.Time
+	chatLog    []ChatMessage
 }
 
 func NewWorldServer(res *assets.Resolver, assetsDir, modsDir, saveDir string) *WorldServer {
@@ -45,6 +46,11 @@ func NewWorldServer(res *assets.Resolver, assetsDir, modsDir, saveDir string) *W
 		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 	ws.loadSave()
+	ws.chatLog = []ChatMessage{
+		{Channel: "系统", Sender: "公告", Text: "欢迎来到世界OL原生单机版 (60FPS Metal/DX)"},
+		{Channel: "世界", Sender: "财神爷", Text: "新月古镇广场好礼不断，点击邮件可领开服福利！"},
+		{Channel: "当前", Sender: "侠客训练师", Text: "点击人物面板可自由加点、佩戴称号与查看装备。"},
+	}
 	return ws
 }
 
@@ -200,11 +206,21 @@ func (ws *WorldServer) CreateCharacter(name, race, job string, sex int, startMap
 		GY:       20,
 		Dir:      3,
 		Inventory: []BagItem{
-			{ID: 100156, Name: "人物经验卷(15000)", Count: 5},
-			{ID: 10001, Name: "回城卷轴", Count: 10},
-			{ID: 10002, Name: "金创药", Count: 20},
+			{ID: 100156, Name: "人物经验卷(15000)", Count: 5, IconIdx: 73, Kind: "consumable", Desc: "使用后获得 15000 点角色经验 (受 mods 倍率加成)"},
+			{ID: 10001, Name: "回城卷轴", Count: 10, IconIdx: 26, Kind: "consumable", Desc: "使用后立即传回新月古镇广场"},
+			{ID: 10002, Name: "金创药", Count: 20, IconIdx: 17, Kind: "consumable", Desc: "恢复角色 500 点生命值"},
+			{ID: 10003, Name: "还魂甘露", Count: 15, IconIdx: 64, Kind: "consumable", Desc: "恢复角色 300 点魔法值"},
+			{ID: 10004, Name: "宠物烤肉", Count: 10, IconIdx: 69, Kind: "consumable", Desc: "喂养出战宠物，恢复状态并提升经验"},
+			{ID: 20001, Name: "新手圣剑", Count: 1, IconIdx: 6, Kind: "equip", Desc: "攻击 +45，适合前期冒险"},
 		},
-		CreatedAt: time.Now(),
+		ActiveTitle:     "给力！",
+		PetName:         "苍穹神鹰",
+		PetSprID:        500,
+		PetActive:       true,
+		PetLevel:        9,
+		ClaimedMails:    map[string]bool{},
+		ClaimedAchieves: map[string]bool{},
+		CreatedAt:       time.Now(),
 	}
 	recalcCharacterStats(c, ws.content)
 	ws.save.NextCharID++
@@ -231,6 +247,7 @@ func (ws *WorldServer) SelectCharacter(charID int) (*Character, error) {
 		return nil, fmt.Errorf("角色 %d 不存在", charID)
 	}
 	ws.activeChar = target
+	ensureCharExtra(ws.activeChar)
 	ws.save.LastCharID = target.ID
 	if err := ws.enterMapLocked(target.MapID, target.GX, target.GY); err != nil {
 		// Fallback to Map 14 if saved map fails
