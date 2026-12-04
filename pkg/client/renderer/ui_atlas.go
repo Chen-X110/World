@@ -99,22 +99,62 @@ func (a *UIAtlas) DrawFrameClippedW(screen *ebiten.Image, setID, frameIdx int, x
 	DrawTransformedRegion(screen, s.img, int(fr.X), int(fr.Y), dw, int(fr.H), assets.TransNone, x, y, 20)
 }
 
-// DrawPixelDigits draws numeric strings using official common/238.png orange/gold digits.
+// DrawPixelDigits draws numeric strings using official common/238.png (gold combat power)
+// or common/1002.png (crisp 6x7 white/black pixel digits for level & minimap coords).
 func (a *UIAtlas) DrawPixelDigits(screen *ebiten.Image, setID int, numStr string, x, y float64) {
+	a.drawPixelDigitsImpl(screen, setID, numStr, x, y, false)
+}
+
+func (a *UIAtlas) DrawPixelDigitsCentered(screen *ebiten.Image, setID int, numStr string, cx, y float64) {
+	a.drawPixelDigitsImpl(screen, setID, numStr, cx, y, true)
+}
+
+func (a *UIAtlas) drawPixelDigitsImpl(screen *ebiten.Image, setID int, numStr string, x, y float64, centered bool) {
 	s := a.get(setID)
 	if s == nil || s.img == nil {
 		return
 	}
+	measureW := func() float64 {
+		tw := 0.0
+		for i := 0; i < len(numStr); i++ {
+			ch := numStr[i]
+			if ch >= '0' && ch <= '9' {
+				idx := int(ch - '0')
+				if idx < len(s.frames) {
+					tw += float64(s.frames[idx].W)
+				}
+			} else if ch == '/' && len(s.frames) > 10 {
+				tw += float64(s.frames[10].W)
+			} else if ch == '+' && len(s.frames) > 11 {
+				tw += float64(s.frames[11].W)
+			} else if ch == '-' && len(s.frames) > 12 {
+				tw += float64(s.frames[12].W)
+			} else {
+				tw += 4
+			}
+		}
+		return tw
+	}
 	cx := x
+	if centered {
+		cx = x - measureW()/2
+	}
 	for i := 0; i < len(numStr); i++ {
 		ch := numStr[i]
+		idx := -1
 		if ch >= '0' && ch <= '9' {
-			idx := int(ch - '0')
-			if idx < len(s.frames) {
-				fr := s.frames[idx]
-				DrawTransformedRegion(screen, s.img, int(fr.X), int(fr.Y), int(fr.W), int(fr.H), assets.TransNone, cx, y, 20)
-				cx += float64(fr.W)
-			}
+			idx = int(ch - '0')
+		} else if ch == '/' && len(s.frames) > 10 {
+			idx = 10
+		} else if ch == '+' && len(s.frames) > 11 {
+			idx = 11
+		} else if ch == '-' && len(s.frames) > 12 {
+			idx = 12
+		}
+		if idx >= 0 && idx < len(s.frames) {
+			fr := s.frames[idx]
+			DrawTransformedRegion(screen, s.img, int(fr.X), int(fr.Y), int(fr.W), int(fr.H), assets.TransNone, cx, y, 20)
+			cx += float64(fr.W)
 		} else {
 			cx += 4
 		}

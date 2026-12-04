@@ -35,13 +35,18 @@ type WorldScene struct {
 	mapRender   *renderer.MapRenderer
 	spriteCache map[int]*renderer.SpritePlayer
 
-	curMapID   int
-	playerPX   float64
-	playerPY   float64
-	playerMirr bool
-	playerSpr  *renderer.SpritePlayer
-	path       [][2]int
-	pendingNPC int
+	curMapID    int
+	playerPX    float64
+	playerPY    float64
+	playerMirr  bool
+	playerSpr   *renderer.SpritePlayer
+	headMale    *renderer.SpritePlayer
+	headFemale  *renderer.SpritePlayer
+	petSpr      *renderer.SpritePlayer
+	pointerSpr  *renderer.SpritePlayer
+	destFxSpr   *renderer.SpritePlayer
+	path        [][2]int
+	pendingNPC  int
 
 	dockExpanded bool
 	overlay      worldOverlay
@@ -65,6 +70,14 @@ func NewWorldScene(srv *server.WorldServer, res *assets.Resolver, atlas *rendere
 		gmURL:        gmURL,
 		onOpenDebug:  onOpenDebug,
 		onBackLogin:  onBackLogin,
+	}
+	ws.headMale, _ = renderer.NewSpritePlayer(res, 1213)
+	ws.headFemale, _ = renderer.NewSpritePlayer(res, 1214)
+	ws.petSpr, _ = renderer.NewSpritePlayer(res, 500)
+	ws.pointerSpr, _ = renderer.NewSpritePlayer(res, 1216)
+	ws.destFxSpr, _ = renderer.NewSpritePlayer(res, 1216)
+	if ws.destFxSpr != nil {
+		ws.destFxSpr.SetAnimIndex(1)
 	}
 	ws.buildHUDBtns()
 	return ws
@@ -549,6 +562,12 @@ func (w *WorldScene) Update() {
 		}
 		w.playerSpr.Update()
 	}
+	if w.pointerSpr != nil {
+		w.pointerSpr.Update()
+	}
+	if w.destFxSpr != nil {
+		w.destFxSpr.Update()
+	}
 	for _, sp := range w.spriteCache {
 		if sp != nil && sp != w.playerSpr {
 			sp.Update()
@@ -558,7 +577,11 @@ func (w *WorldScene) Update() {
 	w.centerCameraOnPlayer()
 }
 
-func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
+func (w *WorldScene) HasOverlay() bool { return w.overlay != overlayNone }
+
+// DrawBase renders the full-screen map, Y-sorted characters/NPCs/AI, and authentic 211.ui HUD
+// onto the 320x568 pixelBuf (text is queued for HiDPI 2x flush).
+func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) {
 	ch := w.srv.ActiveCharacter()
 	if ch == nil {
 		return
@@ -573,13 +596,18 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 		if lbl == "" && n.Topic != "" {
 			lbl = n.Topic
 		}
-		clr := color.RGBA{96, 236, 255, 255} // classic cyan-blue NPC title like base.apk.1.1!
+		// Exact PlayerLayer.java official colors: #1CFFFF cyan NPC, #FF1E14 red monster
+		clr := color.RGBA{28, 255, 255, 255}
 		isPortal := n.NPCType == 3 || len(n.Jump) > 0
 		isMonster := n.NPCType == 1
 		if isPortal {
-			clr = color.RGBA{120, 255, 190, 255}
+			clr = color.RGBA{120, 255, 200, 255}
 		} else if isMonster {
-			clr = color.RGBA{255, 120, 110, 255}
+			clr = color.RGBA{255, 45, 30, 255}
+		}
+		qSign := n.Sign
+		if qSign == 0 && len(n.MissionData) > 0 && !isMonster && !isPortal {
+			qSign = 1 // show golden '!' on mission NPCs
 		}
 		entities = append(entities, renderer.WorldEntity{
 			PX:        float64(n.X*assets.MapTileSize + 12),
@@ -588,6 +616,7 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 			Sprite:    w.getSprite(n.Icon1),
 			Label:     lbl,
 			LabelClr:  clr,
+			QuestSign: qSign,
 			IsPortal:  isPortal,
 			IsMonster: isMonster,
 		})
@@ -599,19 +628,18 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 			Mirror:   ai.FacingR,
 			Sprite:   w.getSprite(ai.SprID),
 			Label:    ai.Name,
-			SubLabel: fmt.Sprintf("Lv.%d %s", ai.Level, ai.JobName),
-			LabelClr: color.RGBA{210, 235, 255, 255},
+			LabelClr: color.RGBA{255, 255, 255, 255},
 			IsAI:     true,
 		})
 	}
+	// Official WorldOL: own player has floating crystal (SPR #1216) above head, no cluttered name text!
 	entities = append(entities, renderer.WorldEntity{
-		PX:       w.playerPX,
-		PY:       w.playerPY,
-		Mirror:   w.playerMirr,
-		Sprite:   w.playerSpr,
-		Label:    ch.Name,
-		LabelClr: color.RGBA{255, 235, 110, 255},
-		IsPlayer: true,
+		PX:            w.playerPX,
+		PY:            w.playerPY,
+		Mirror:        w.playerMirr,
+		Sprite:        w.playerSpr,
+		OverlaySprite: w.pointerSpr,
+		IsPlayer:      true,
 	})
 
 	var dest *[2]float64
@@ -621,22 +649,24 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 		dest = &d
 	}
 
-	// 1. FULL-SCREEN 320x568 native map + Y-sorted characters + painted minimap!
-	w.mapRender.DrawWorld(screen, LogicalWidth, LogicalHeight, entities, dest)
+	// 1. FULL-SCREEN 320x568 native map + Y-sorted characters + painted minimap with common/4.png icons!
+	w.mapRender.DrawWorld(screen, w.atlas, LogicalWidth, LogicalHeight, entities, dest, w.destFxSpr, false)
 
 	fb := renderer.GetFontBook()
 
-	// 2. AUTHENTIC TOP-LEFT OFFICIAL HUD (matching 211.ui & base.apk.1.1 Image 3!)
-	// 2a. Player circular silver portrait ring (common/216.png frame 0 scaled to 56x56)
+	// 2. AUTHENTIC TOP-LEFT OFFICIAL HUD (1:1 with MuMu base.apk.1.1 screen_main.png!)
+	// 2a. Silver circular portrait ring (common/216.png frame 0) + dedicated head-only sprite (SPR 1213/1214!)
 	w.atlas.DrawFrameScaled(screen, 216, 0, 2, 0, 56, 56)
-	// Draw live player mini-sprite inside portrait circle
-	if w.playerSpr != nil {
-		w.playerSpr.Draw(screen, 30, 44, false)
+	headSpr := w.headMale
+	if ch.Sex == 1 {
+		headSpr = w.headFemale
 	}
-	// Level number in bottom diamond of portrait ring
-	fb.DrawCentered(screen, fmt.Sprintf("%d", ch.Level), 30, 44, 9, color.RGBA{255, 245, 210, 255}, color.RGBA{0, 0, 0, 255})
-	// VIP badge "0" in top-right octagon
-	fb.DrawCentered(screen, "0", 48, 4, 8, color.RGBA{255, 230, 140, 255}, color.RGBA{0, 0, 0, 255})
+	if headSpr != nil {
+		headSpr.Draw(screen, 29, 31, false)
+	}
+	// Crisp official common/1002.png pixel digits for Player Level & VIP "0"
+	w.atlas.DrawPixelDigitsCentered(screen, 1002, fmt.Sprintf("%d", ch.Level), 29, 44)
+	w.atlas.DrawPixelDigitsCentered(screen, 1002, "0", 48, 5)
 
 	// 2b. Official metallic HP / MP / EXP bars (common/707.png frames 1, 2, 3, 4)
 	hpRatio := float64(ch.HP) / float64(max(1, ch.MaxHP))
@@ -652,10 +682,12 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 	w.atlas.DrawFrame(screen, 707, 1, 58, 37, assets.TransNone, 20)
 	w.atlas.DrawFrameClippedW(screen, 707, 4, 61, 40, expRatio)
 
-	// 2c. Official Pet golden frame + 3 mini bars (common/707.png frames 0, 5, 6, 7, 8)
+	// 2c. Official Pet golden frame + pet portrait + 3 mini bars (common/707.png)
 	w.atlas.DrawFrame(screen, 707, 0, 106, 7, assets.TransNone, 20)
-	fb.DrawCentered(screen, "宠", 122, 16, 11, color.RGBA{230, 205, 145, 220}, color.RGBA{0, 0, 0, 240})
-	fb.DrawCentered(screen, "1", 122, 38, 8, color.RGBA{255, 240, 200, 255}, color.RGBA{0, 0, 0, 255})
+	if w.petSpr != nil {
+		w.petSpr.Draw(screen, 122, 33, false)
+	}
+	w.atlas.DrawPixelDigitsCentered(screen, 1002, "1", 122, 39)
 	w.atlas.DrawFrame(screen, 707, 5, 141, 14, assets.TransNone, 20)
 	w.atlas.DrawFrameClippedW(screen, 707, 6, 144, 17, 1.0)
 	w.atlas.DrawFrame(screen, 707, 5, 141, 24, assets.TransNone, 20)
@@ -668,30 +700,24 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 	w.atlas.DrawFrame(screen, 237, 0, 4, 64, assets.TransNone, 20)
 	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 68)
 
-	// 2e. Floating golden circular GM button right below portrait (1:1 with base.apk.1.1!)
-	vector.DrawFilledCircle(screen, 18, 60, 11, color.RGBA{222, 188, 108, 235}, false)
-	vector.StrokeCircle(screen, 18, 60, 11, 1, color.RGBA{255, 240, 180, 255}, false)
-	fb.DrawCentered(screen, "GM", 18, 55, 9, color.RGBA{38, 22, 6, 255}, color.RGBA{255, 242, 196, 120})
+	// 2e. Floating golden circular GM button right below portrait (1:1 with MuMu base.apk.1.1!)
+	vector.DrawFilledCircle(screen, 17, 58, 11, color.RGBA{222, 188, 108, 240}, false)
+	vector.StrokeCircle(screen, 17, 58, 11, 1, color.RGBA{255, 242, 186, 255}, false)
+	fb.DrawCentered(screen, "GM", 17, 53, 8, color.RGBA{42, 24, 6, 255}, color.RGBA{255, 244, 200, 120})
 
-	// 3. TOP-RIGHT MINIMAP COORD BADGE & MAP NAME (matching base.apk.1.1 Image 3!)
+	// 3. TOP-RIGHT MINIMAP COORD BADGE (official common/1002.png pixel digits!) & CRISP MAP NAME
 	coordStr := fmt.Sprintf("%d %d", ch.GX, ch.GY)
-	vector.DrawFilledRect(screen, float32(LogicalWidth-58), 1, 40, 12, color.RGBA{10, 12, 18, 225}, false)
-	vector.StrokeRect(screen, float32(LogicalWidth-58), 1, 40, 12, 1, color.RGBA{230, 230, 230, 210}, false)
-	fb.DrawCentered(screen, coordStr, float64(LogicalWidth-38), 2, 9, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 255})
+	vector.DrawFilledRect(screen, float32(LogicalWidth-56), 0, 38, 10, color.RGBA{0, 0, 0, 235}, false)
+	vector.StrokeRect(screen, float32(LogicalWidth-56), 0, 38, 10, 1, color.RGBA{240, 240, 240, 225}, false)
+	w.atlas.DrawPixelDigitsCentered(screen, 1002, coordStr, float64(LogicalWidth-37), 2)
 	mapTitle := w.srv.Content().MapDisplayName(ch.MapID)
-	fb.DrawCentered(screen, mapTitle, float64(LogicalWidth-38), 75, 11, color.RGBA{255, 255, 255, 255}, color.RGBA{8, 10, 16, 255})
-
-	// Subtle performance tag below 战斗力 if enabled in mods/rules.json
-	if w.srv.Rules().ShowPerfOverlay {
-		fb.DrawBorder(screen, fmt.Sprintf("%.0fFPS %.0fMB", fps, memMB), 6, 86, 9, color.RGBA{150, 245, 180, 220}, color.RGBA{0, 0, 0, 210})
-	}
+	fb.DrawCentered(screen, mapTitle, float64(LogicalWidth-40), 75, 11, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 255})
 
 	// 4. OFFICIAL FLOATING SIDE & BOTTOM ICON DOCKS (508.png + 510.png + 701.png[38]!)
-	// Official bottom-left 聊天 plaque (701[38] + 508[13] smiley + "聊天")
 	row1Y := LogicalHeight - 50
 	w.atlas.DrawFrame(screen, 701, 38, 8, float64(row1Y+22), assets.TransNone, 20)
 	w.atlas.DrawFrame(screen, 508, 13, 0, float64(row1Y+5), assets.TransNone, 20)
-	fb.DrawBorder(screen, "聊天", 36, float64(row1Y+28), 11, color.RGBA{240, 242, 248, 255}, color.RGBA{8, 10, 14, 240})
+	fb.DrawBorder(screen, "聊天", 35, float64(row1Y+28), 11, color.RGBA{240, 242, 248, 255}, color.RGBA{0, 0, 0, 255})
 
 	for _, b := range w.hudBtns {
 		if b.iconSet > 0 {
@@ -702,10 +728,17 @@ func (w *WorldScene) Draw(screen *ebiten.Image, fps float64, memMB float64) {
 	// 5. Toast notification banner
 	if msg := w.srv.Notice(); msg != "" {
 		w.atlas.DrawFrameScaled(screen, 701, 28, 18, 96, LogicalWidth-36, 24)
-		fb.DrawCentered(screen, msg, LogicalWidth/2, 101, 11, color.RGBA{255, 238, 150, 255}, color.RGBA{0, 0, 0, 230})
+		fb.DrawCentered(screen, msg, LogicalWidth/2, 101, 11, color.RGBA{255, 238, 150, 255}, color.RGBA{0, 0, 0, 255})
 	}
+}
 
-	// 6. Official Modal Overlay Windows (all drawn with 701.png gold-filigree art!)
+// DrawOverlay renders the active modal window (Bag/Char/NPC/Warp/GM) in a separate clean layer
+// so world NPC names never bleed over open modal windows!
+func (w *WorldScene) DrawOverlay(screen *ebiten.Image) {
+	ch := w.srv.ActiveCharacter()
+	if ch == nil || w.overlay == overlayNone {
+		return
+	}
 	w.drawActiveOverlay(screen, ch)
 }
 

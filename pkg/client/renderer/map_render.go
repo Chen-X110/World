@@ -182,23 +182,26 @@ func (mr *MapRenderer) Update() {
 
 // WorldEntity represents a live character, NPC, portal, or AI player rendered inside LayerPlayer with Y-sorting.
 type WorldEntity struct {
-	PX, PY    float64
-	Mirror    bool
-	Sprite    *SpritePlayer
-	Label     string
-	SubLabel  string
-	LabelClr  color.RGBA
-	IsPlayer  bool
-	IsPortal  bool
-	IsMonster bool
-	IsAI      bool
+	PX, PY        float64
+	Mirror        bool
+	Dir           int // 0=left, 1=right, 2=up, 3=down
+	Sprite        *SpritePlayer
+	OverlaySprite *SpritePlayer // e.g. SPR #1216 floating player crystal above head
+	Label         string
+	SubLabel      string
+	LabelClr      color.RGBA
+	QuestSign     int // 1=gold '!' (accept), 2=grey '?', 3=gold '?' (submit)
+	IsPlayer      bool
+	IsPortal      bool
+	IsMonster     bool
+	IsAI          bool
 }
 
 func (mr *MapRenderer) Draw(screen *ebiten.Image, viewW, viewH int) {
-	mr.DrawWorld(screen, viewW, viewH, nil, nil)
+	mr.DrawWorld(screen, nil, viewW, viewH, nil, nil, nil, true)
 }
 
-func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entities []WorldEntity, destMarker *[2]float64) {
+func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, atlas *UIAtlas, viewW, viewH int, entities []WorldEntity, destMarker *[2]float64, destSprite *SpritePlayer, showCamBox bool) {
 	m := mr.curMap
 	if m == nil {
 		return
@@ -223,7 +226,6 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entitie
 		endGy = m.Rows - 1
 	}
 
-	// Bucket entities by grid row so they Y-sort cleanly with LayerPlayer buildings & trees!
 	var rowEntities map[int][]int
 	if len(entities) > 0 {
 		rowEntities = make(map[int][]int, len(entities))
@@ -248,15 +250,11 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entitie
 		if sx < -60 || sx > float64(viewW+60) || sy < -80 || sy > float64(viewH+80) {
 			return
 		}
-		// Soft ground shadow ellipse
-		vector.DrawFilledCircle(screen, float32(sx), float32(sy-2), 9, color.RGBA{0, 0, 0, 90}, false)
-		if e.IsPortal {
-			vector.StrokeCircle(screen, float32(sx), float32(sy-8), 11, 2, color.RGBA{80, 220, 255, 200}, false)
-		}
+		// Subtle ground shadow
+		vector.DrawFilledCircle(screen, float32(sx), float32(sy-1), 8, color.RGBA{0, 0, 0, 75}, false)
 		if e.Sprite != nil {
 			e.Sprite.Draw(screen, sx, sy, e.Mirror)
 		} else {
-			// Crisp fallback marker if an NPC sprite is unavailable
 			fill := color.RGBA{70, 190, 255, 230}
 			if e.IsMonster {
 				fill = color.RGBA{225, 75, 75, 230}
@@ -265,18 +263,32 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entitie
 			} else if e.IsPlayer {
 				fill = color.RGBA{255, 210, 70, 245}
 			}
-			vector.DrawFilledCircle(screen, float32(sx), float32(sy-14), 8, fill, false)
-			vector.StrokeCircle(screen, float32(sx), float32(sy-14), 8, 1.5, color.RGBA{255, 255, 255, 220}, false)
+			vector.DrawFilledCircle(screen, float32(sx), float32(sy-14), 7, fill, false)
+		}
+		topY := sy - e.Sprite.TopHeight()
+		// Player overhead glowing crystal (SPR #1216) matching base.apk.1.1!
+		if e.OverlaySprite != nil {
+			e.OverlaySprite.Draw(screen, sx, topY-6, false)
+		}
+		// NPC overhead quest sign (common/11.png: 2=gold '!', 0=gold '?', 1=grey '?')
+		if atlas != nil && e.QuestSign > 0 {
+			signFrame := 2
+			if e.QuestSign == 3 {
+				signFrame = 0
+			} else if e.QuestSign == 2 {
+				signFrame = 1
+			}
+			atlas.DrawFrame(screen, 11, signFrame, sx, topY-14, assets.TransNone, 33)
 		}
 		if e.Label != "" {
 			clr := e.LabelClr
 			if clr.A == 0 {
 				clr = color.RGBA{255, 255, 255, 255}
 			}
-			fb.DrawCentered(screen, e.Label, sx, sy-50, 10, clr, color.RGBA{10, 12, 18, 230})
+			fb.DrawCentered(screen, e.Label, sx, topY-13, 11, clr, color.RGBA{0, 0, 0, 255})
 		}
 		if e.SubLabel != "" {
-			fb.DrawCentered(screen, e.SubLabel, sx, sy-61, 9, color.RGBA{170, 230, 255, 240}, color.RGBA{10, 12, 18, 220})
+			fb.DrawCentered(screen, e.SubLabel, sx, topY-25, 9, color.RGBA{185, 235, 255, 245}, color.RGBA{0, 0, 0, 240})
 		}
 	}
 
@@ -354,12 +366,15 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entitie
 					DrawTransformedRegion(screen, img, int(te.CoordX), int(te.CoordY), assets.MapTileSize, assets.MapTileSize, te.Transform, dx, dy, 20)
 				}
 			}
-			// Draw destination path ring right above ground tiles
+			// Draw destination click ripple right above ground tiles
 			if isBaseTileLayer && destMarker != nil {
-				mx := float32(destMarker[0] + offX)
-				my := float32(destMarker[1] + offY)
-				vector.StrokeCircle(screen, mx, my, 9, 1.5, color.RGBA{100, 255, 160, 220}, false)
-				vector.DrawFilledCircle(screen, mx, my, 3, color.RGBA{100, 255, 160, 180}, false)
+				mx := destMarker[0] + offX
+				my := destMarker[1] + offY
+				if destSprite != nil {
+					destSprite.Draw(screen, mx, my, false)
+				} else {
+					vector.StrokeCircle(screen, float32(mx), float32(my), 8, 1.5, color.RGBA{100, 255, 160, 220}, false)
+				}
 			}
 
 		case assets.LayerPixel:
@@ -436,12 +451,12 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entitie
 		}
 	}
 
-	// Draw top-right minimap box (matching official 70x70 minimap) + entity dots
+	// Draw top-right minimap box (matching base.apk.1.1: 70x70 painted terrain + common/4.png official icons!)
 	if mr.miniMap != nil {
-		const mmSize = 68
-		mmX := float32(viewW - mmSize - 4)
-		mmY := float32(4)
-		vector.DrawFilledRect(screen, mmX-1, mmY-1, mmSize+2, mmSize+2, color.RGBA{220, 190, 120, 220}, false)
+		const mmSize = 70
+		mmX := float32(viewW - mmSize - 2)
+		mmY := float32(2)
+		vector.DrawFilledRect(screen, mmX-1, mmY-1, mmSize+2, mmSize+2, color.RGBA{235, 235, 235, 220}, false)
 		mb := mr.miniMap.Bounds()
 		sx := float64(mmSize) / float64(mb.Dx())
 		sy := float64(mmSize) / float64(mb.Dy())
@@ -449,25 +464,53 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, viewW, viewH int, entitie
 		op.GeoM.Scale(sx, sy)
 		op.GeoM.Translate(float64(mmX), float64(mmY))
 		screen.DrawImage(mr.miniMap, op)
-		// Entity dots on minimap
-		for _, e := range entities {
-			ex := mmX + float32((e.PX/float64(m.Width))*mmSize)
-			ey := mmY + float32((e.PY/float64(m.Height))*mmSize)
+
+		// Official common/4.png minimap icons (0:?, 1:!, 2:player arrow, 3:monster, 4:portal, 7:NPC green dot)
+		var playerEnt *WorldEntity
+		for i := range entities {
+			e := &entities[i]
 			if e.IsPlayer {
-				vector.DrawFilledCircle(screen, ex, ey, 2.5, color.RGBA{255, 220, 40, 255}, false)
-			} else if e.IsPortal {
-				vector.DrawFilledCircle(screen, ex, ey, 1.8, color.RGBA{70, 240, 255, 240}, false)
-			} else if e.IsAI {
-				vector.DrawFilledCircle(screen, ex, ey, 1.4, color.RGBA{120, 190, 255, 210}, false)
-			} else {
-				vector.DrawFilledCircle(screen, ex, ey, 1.5, color.RGBA{110, 240, 120, 220}, false)
+				playerEnt = e
+				continue
+			}
+			ex := float64(mmX) + (e.PX/float64(m.Width))*mmSize
+			ey := float64(mmY) + (e.PY/float64(m.Height))*mmSize
+			if atlas != nil {
+				if e.IsPortal {
+					atlas.DrawFrame(screen, 4, 4, ex, ey, assets.TransNone, 3)
+				} else if e.IsMonster {
+					atlas.DrawFrame(screen, 4, 3, ex, ey, assets.TransNone, 3)
+				} else if !e.IsAI {
+					atlas.DrawFrame(screen, 4, 7, ex, ey, assets.TransNone, 3)
+					if e.QuestSign == 1 {
+						atlas.DrawFrame(screen, 4, 1, ex, ey-4, assets.TransNone, 3)
+					} else if e.QuestSign == 3 {
+						atlas.DrawFrame(screen, 4, 0, ex, ey-4, assets.TransNone, 3)
+					}
+				}
+			} else if !e.IsAI {
+				vector.DrawFilledCircle(screen, float32(ex), float32(ey), 1.6, color.RGBA{110, 240, 120, 220}, false)
 			}
 		}
-		// Camera viewport indicator on minimap
-		cx := mmX + float32((mr.CamX/float64(m.Width))*mmSize)
-		cy := mmY + float32((mr.CamY/float64(m.Height))*mmSize)
-		cw := float32((float64(viewW) / float64(m.Width)) * mmSize)
-		ch := float32((float64(viewH) / float64(m.Height)) * mmSize)
-		vector.StrokeRect(screen, cx, cy, cw, ch, 1, color.RGBA{80, 230, 255, 190}, false)
+		if playerEnt != nil {
+			px := float64(mmX) + (playerEnt.PX/float64(m.Width))*mmSize
+			py := float64(mmY) + (playerEnt.PY/float64(m.Height))*mmSize
+			if atlas != nil {
+				tr := uint8(assets.TransNone)
+				if playerEnt.Mirror {
+					tr = assets.TransRot270
+				}
+				atlas.DrawFrame(screen, 4, 2, px, py, tr, 3)
+			} else {
+				vector.DrawFilledCircle(screen, float32(px), float32(py), 2.5, color.RGBA{80, 235, 255, 255}, false)
+			}
+		}
+		if showCamBox {
+			cx := mmX + float32((mr.CamX/float64(m.Width))*mmSize)
+			cy := mmY + float32((mr.CamY/float64(m.Height))*mmSize)
+			cw := float32((float64(viewW) / float64(m.Width)) * mmSize)
+			ch := float32((float64(viewH) / float64(m.Height)) * mmSize)
+			vector.StrokeRect(screen, cx, cy, cw, ch, 1, color.RGBA{80, 230, 255, 190}, false)
+		}
 	}
 }

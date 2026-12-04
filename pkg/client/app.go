@@ -22,6 +22,7 @@ import (
 const (
 	LogicalWidth  = 320
 	LogicalHeight = 568
+	HiDPIScale    = 2
 )
 
 type gameScreen int
@@ -88,9 +89,11 @@ type App struct {
 	lastDragX   int
 	lastDragY   int
 
-	tick    uint64
-	memMB   float64
-	lastMem time.Time
+	tick       uint64
+	memMB      float64
+	lastMem    time.Time
+	pixelBuf   *ebiten.Image
+	overlayBuf *ebiten.Image
 }
 
 func NewApp(assetsDir, modsDir string) *App {
@@ -118,6 +121,8 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 		dbgMapIDs:  []int{14, 5, 960, 1, 35, 98, 818, 100},
 		dbgUIIDs:   []int{211, 213, 216, 42, 100, 102, 317},
 		dbgSprIDs:  []int{100, 200, 300, 500, 600, 1209, 1216, 1217, 1303, 1338},
+		pixelBuf:   ebiten.NewImage(LogicalWidth, LogicalHeight),
+		overlayBuf: ebiten.NewImage(LogicalWidth, LogicalHeight),
 	}
 	if m, err := loader.LoadManifest(); err == nil {
 		a.manifest = m
@@ -429,17 +434,19 @@ func (a *App) Update() error {
 		a.lastMem = time.Now()
 	}
 
-	// Collect single tap (mouse click OR touch press)
+	// Collect single tap (mouse click OR touch press) mapped cleanly back to 320x568 logical coordinates
 	tapped := false
 	tapX, tapY := 0, 0
 	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
-		tapX, tapY = ebiten.CursorPosition()
+		mx, my := ebiten.CursorPosition()
+		tapX, tapY = mx/HiDPIScale, my/HiDPIScale
 		tapped = true
 	}
 	var justTouches []ebiten.TouchID
 	justTouches = inpututil.AppendJustPressedTouchIDs(justTouches)
 	if len(justTouches) > 0 {
-		tapX, tapY = ebiten.TouchPosition(justTouches[0])
+		tx, ty := ebiten.TouchPosition(justTouches[0])
+		tapX, tapY = tx/HiDPIScale, ty/HiDPIScale
 		tapped = true
 	}
 
@@ -499,6 +506,8 @@ func (a *App) updateDebug(tapped bool, tapX, tapY int, justTouches []ebiten.Touc
 	if a.dragging {
 		if a.dragTouchID >= 0 {
 			tx, ty := ebiten.TouchPosition(a.dragTouchID)
+			tx /= HiDPIScale
+			ty /= HiDPIScale
 			if tx == 0 && ty == 0 {
 				a.dragging = false
 			} else {
@@ -509,6 +518,8 @@ func (a *App) updateDebug(tapped bool, tapX, tapY int, justTouches []ebiten.Touc
 			}
 		} else if ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
 			mx, my := ebiten.CursorPosition()
+			mx /= HiDPIScale
+			my /= HiDPIScale
 			a.dbgMapRend.CamX -= float64(mx - a.lastDragX)
 			a.dbgMapRend.CamY -= float64(my - a.lastDragY)
 			a.dbgMapRend.ClampCamera(LogicalWidth, LogicalHeight-36)
@@ -524,19 +535,43 @@ func (a *App) updateDebug(tapped bool, tapX, tapY int, justTouches []ebiten.Touc
 	}
 }
 
-func (a *App) Draw(screen *ebiten.Image) {
-	screen.Fill(color.RGBA{12, 16, 28, 255})
+func (a *App) Draw(hiScreen *ebiten.Image) {
+	fb := renderer.GetFontBook()
+	fb.BeginHiDPI(HiDPIScale)
+	defer fb.EndHiDPI()
+
+	a.pixelBuf.Fill(color.RGBA{12, 16, 28, 255})
 	switch a.screen {
 	case screenLogin:
-		a.drawLoginScreen(screen)
+		a.drawLoginScreen(a.pixelBuf)
 	case screenCharSelect:
-		a.drawCharSelectScreen(screen)
+		a.drawCharSelectScreen(a.pixelBuf)
 	case screenCharCreate:
-		a.drawCharCreateScreen(screen)
+		a.drawCharCreateScreen(a.pixelBuf)
 	case screenWorld:
-		a.world.Draw(screen, ebiten.ActualFPS(), a.memMB)
+		a.world.DrawBase(a.pixelBuf, ebiten.ActualFPS(), a.memMB)
 	case screenDebug:
-		a.drawDebugScreen(screen)
+		a.drawDebugScreen(a.pixelBuf)
+	}
+
+	// Blit razor-sharp 320x568 pixel art at 2x Nearest onto 640x1136 HiDPI screen
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(HiDPIScale, HiDPIScale)
+	op.Filter = ebiten.FilterNearest
+	hiScreen.DrawImage(a.pixelBuf, op)
+
+	// Flush Pass 1 Chinese text directly at crisp native 2x HiDPI!
+	fb.FlushHiDPI(hiScreen)
+
+	// Pass 2: if a WorldScene modal overlay is open, composite cleanly ABOVE world labels!
+	if a.screen == screenWorld && a.world.HasOverlay() {
+		a.overlayBuf.Clear()
+		a.world.DrawOverlay(a.overlayBuf)
+		op2 := &ebiten.DrawImageOptions{}
+		op2.GeoM.Scale(HiDPIScale, HiDPIScale)
+		op2.Filter = ebiten.FilterNearest
+		hiScreen.DrawImage(a.overlayBuf, op2)
+		fb.FlushHiDPI(hiScreen)
 	}
 }
 
@@ -687,7 +722,7 @@ func (a *App) drawDebugScreen(screen *ebiten.Image) {
 }
 
 func (a *App) Layout(outsideWidth, outsideHeight int) (int, int) {
-	return LogicalWidth, LogicalHeight
+	return LogicalWidth * HiDPIScale, LogicalHeight * HiDPIScale
 }
 
 var _ image.Image // keep image import used if needed

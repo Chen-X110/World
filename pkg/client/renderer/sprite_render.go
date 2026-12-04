@@ -79,6 +79,51 @@ func (sp *SpritePlayer) AnimCount() int {
 	return len(sp.Def.Animations)
 }
 
+// TopHeight returns the approximate visual height in pixels above the feet anchor (for NPC names & quest signs).
+func (sp *SpritePlayer) TopHeight() float64 {
+	if sp == nil {
+		return 44
+	}
+	if sp.SimpleImg != nil {
+		h := float64(sp.SimpleImg.Bounds().Dy())
+		if h > 16 {
+			return h
+		}
+		return 44
+	}
+	if sp.Def == nil || len(sp.Def.Frames) == 0 {
+		return 44
+	}
+	minY := 0.0
+	for _, part := range sp.Def.Frames[0].Parts {
+		lf := sp.frags[part.FrLocalID]
+		if lf == nil {
+			continue
+		}
+		fIdx, ok := lf.byID[part.PieceID]
+		if !ok {
+			if len(lf.frames) == 1 {
+				fIdx = 0
+			} else {
+				continue
+			}
+		}
+		fr := lf.frames[fIdx]
+		top := float64(part.CenterY) - float64(fr.H)/2
+		if top < minY {
+			minY = top
+		}
+	}
+	h := -minY
+	if h < 34 {
+		h = 38
+	}
+	if h > 96 {
+		h = 96
+	}
+	return h
+}
+
 func (sp *SpritePlayer) SetAnimIndex(idx int) {
 	if sp == nil || sp.Def == nil || len(sp.Def.Animations) == 0 {
 		return

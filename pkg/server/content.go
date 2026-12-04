@@ -27,21 +27,24 @@ type BattleOption struct {
 }
 
 type NPCDef struct {
-	ID         int            `json:"id"`
-	NPCType    int            `json:"npcType"` // 0=NPC, 1=Monster, 2=Board, 3=Portal, 5=Facility
-	Icon1      int            `json:"icon1"`
-	Name       string         `json:"name"`
-	Welcome    string         `json:"welcome"`
-	TalkDetail string         `json:"talkDetail"`
-	Topic      string         `json:"topic"`
-	Direction  int            `json:"direction"`
-	X          int            `json:"x"`
-	Y          int            `json:"y"`
-	RangeX     int            `json:"rangeX"`
-	RangeY     int            `json:"rangeY"`
-	Jump       []JumpOption   `json:"jump"`
-	Shop       []ShopOption   `json:"shop"`
-	Battle     []BattleOption `json:"battle"`
+	ID           int            `json:"id"`
+	Sign         int            `json:"sign"`
+	NPCType      int            `json:"npcType"` // 0=NPC, 1=Monster, 2=Board, 3=Portal, 5=Facility
+	Icon1        int            `json:"icon1"`
+	BusinessIcon int            `json:"businessIcon"`
+	Name         string         `json:"name"`
+	Welcome      string         `json:"welcome"`
+	TalkDetail   string         `json:"talkDetail"`
+	Topic        string         `json:"topic"`
+	Direction    int            `json:"direction"`
+	X            int            `json:"x"`
+	Y            int            `json:"y"`
+	RangeX       int            `json:"rangeX"`
+	RangeY       int            `json:"rangeY"`
+	MissionData  []int          `json:"missionData"`
+	Jump         []JumpOption   `json:"jump"`
+	Shop         []ShopOption   `json:"shop"`
+	Battle       []BattleOption `json:"battle"`
 }
 
 type MapNPCData struct {

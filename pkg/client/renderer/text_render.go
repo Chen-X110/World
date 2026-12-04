@@ -12,13 +12,26 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
 )
 
-// FontBook renders crisp Chinese + ASCII text using system TrueType/OpenType fonts
-// via Ebitengine text/v2 (Zero extra IPA bloat: SimHei/YaHei on Windows, PingFang/Heiti on iOS).
+type deferredText struct {
+	s       string
+	x, y    float64
+	size    int
+	fg      color.RGBA
+	border  color.RGBA
+	hasBord bool
+	center  bool
+}
+
+// FontBook renders razor-sharp Chinese + ASCII text at native HiDPI (2x = 640x1136)
+// while keeping pixel art 100% crisp nearest-neighbor (matching MuMu base.apk.1.1!).
 type FontBook struct {
-	mu     sync.RWMutex
-	src    *text.GoTextFaceSource
-	faces  map[int]*text.GoTextFace
-	loaded bool
+	mu       sync.RWMutex
+	src      *text.GoTextFaceSource
+	faces    map[int]*text.GoTextFace
+	loaded   bool
+	hiScale  float64
+	deferring bool
+	queue    []deferredText
 }
 
 var defaultFontBook *FontBook
@@ -26,7 +39,10 @@ var fontOnce sync.Once
 
 func GetFontBook() *FontBook {
 	fontOnce.Do(func() {
-		fb := &FontBook{faces: make(map[int]*text.GoTextFace, 8)}
+		fb := &FontBook{
+			faces:   make(map[int]*text.GoTextFace, 16),
+			hiScale: 1.0,
+		}
 		fb.loadSystemCJK()
 		defaultFontBook = fb
 	})
@@ -38,8 +54,8 @@ func (fb *FontBook) loadSystemCJK() {
 	switch runtime.GOOS {
 	case "windows":
 		candidates = []string{
-			`C:\Windows\Fonts\simhei.ttf`,
 			`C:\Windows\Fonts\msyh.ttc`,
+			`C:\Windows\Fonts\simhei.ttf`,
 			`C:\Windows\Fonts\simfang.ttf`,
 			`C:\Windows\Fonts\STKAITI.TTF`,
 		}
@@ -49,7 +65,6 @@ func (fb *FontBook) loadSystemCJK() {
 			"/System/Library/Fonts/Core/PingFang.ttc",
 			"/System/Library/Fonts/Core/STHeiti-Medium.ttc",
 			"/System/Library/Fonts/Hiragino Sans GB.ttc",
-			"/System/Library/Fonts/Supplemental/Songti.ttc",
 		}
 	default:
 		candidates = []string{
@@ -68,13 +83,69 @@ func (fb *FontBook) loadSystemCJK() {
 			fb.loaded = true
 			return
 		}
-		// TTC font collections: try NewGoTextFaceSourcesFromCollection
 		if srcs, err := text.NewGoTextFaceSourcesFromCollection(bytes.NewReader(raw)); err == nil && len(srcs) > 0 {
 			fb.src = srcs[0]
 			fb.loaded = true
 			return
 		}
 	}
+}
+
+// BeginHiDPI starts queuing text draw calls in logical 320x568 coords to be flushed
+// directly onto the HiDPI (scale * 320x568) output buffer for crystal-clear typography.
+func (fb *FontBook) BeginHiDPI(scale float64) {
+	fb.hiScale = scale
+	fb.deferring = true
+	fb.queue = fb.queue[:0]
+}
+
+// FlushHiDPI draws all queued text directly onto the HiDPI target screen and clears the queue.
+func (fb *FontBook) FlushHiDPI(hiScreen *ebiten.Image) {
+	if len(fb.queue) == 0 {
+		return
+	}
+	scale := fb.hiScale
+	if scale <= 0 {
+		scale = 1.0
+	}
+	for _, dt := range fb.queue {
+		hiSize := int(float64(dt.size)*scale + 0.5)
+		f := fb.face(hiSize)
+		x := dt.x * scale
+		y := dt.y * scale
+		if f == nil {
+			ebitenutil.DebugPrintAt(hiScreen, dt.s, int(x), int(y))
+			continue
+		}
+		if dt.center {
+			w, _ := text.Measure(dt.s, f, float64(hiSize)*1.25)
+			x -= w / 2
+		}
+		if dt.hasBord {
+			// Crisp 8-direction solid outline matching WorldOL GameView.drawBorderString
+			o := scale * 0.85
+			for _, d := range [8][2]float64{
+				{-o, 0}, {o, 0}, {0, -o}, {0, o},
+				{-o, -o}, {o, -o}, {-o, o}, {o, o},
+			} {
+				op := &text.DrawOptions{}
+				op.GeoM.Translate(x+d[0], y+d[1])
+				op.ColorScale.ScaleWithColor(dt.border)
+				text.Draw(hiScreen, dt.s, f, op)
+			}
+		}
+		op := &text.DrawOptions{}
+		op.GeoM.Translate(x, y)
+		op.ColorScale.ScaleWithColor(dt.fg)
+		text.Draw(hiScreen, dt.s, f, op)
+	}
+	fb.queue = fb.queue[:0]
+}
+
+// EndHiDPI disables deferred HiDPI queuing.
+func (fb *FontBook) EndHiDPI() {
+	fb.deferring = false
+	fb.queue = fb.queue[:0]
 }
 
 func (fb *FontBook) face(size int) *text.GoTextFace {
@@ -106,6 +177,10 @@ func (fb *FontBook) Draw(screen *ebiten.Image, s string, x, y float64, size int,
 	if s == "" {
 		return
 	}
+	if fb.deferring {
+		fb.queue = append(fb.queue, deferredText{s: s, x: x, y: y, size: size, fg: clr})
+		return
+	}
 	f := fb.face(size)
 	if f == nil {
 		ebitenutil.DebugPrintAt(screen, s, int(x), int(y))
@@ -117,9 +192,13 @@ func (fb *FontBook) Draw(screen *ebiten.Image, s string, x, y float64, size int,
 	text.Draw(screen, s, f, op)
 }
 
-// DrawBorder draws text with a crisp 1px dark outline matching com.hz.main.GameView.drawBorderString.
+// DrawBorder draws text with a crisp dark outline matching com.hz.main.GameView.drawBorderString.
 func (fb *FontBook) DrawBorder(screen *ebiten.Image, s string, x, y float64, size int, fg, border color.RGBA) {
 	if s == "" {
+		return
+	}
+	if fb.deferring {
+		fb.queue = append(fb.queue, deferredText{s: s, x: x, y: y, size: size, fg: fg, border: border, hasBord: true})
 		return
 	}
 	f := fb.face(size)
@@ -141,6 +220,13 @@ func (fb *FontBook) DrawBorder(screen *ebiten.Image, s string, x, y float64, siz
 
 // DrawCentered draws horizontally centered outlined text around cx.
 func (fb *FontBook) DrawCentered(screen *ebiten.Image, s string, cx, y float64, size int, fg, border color.RGBA) {
+	if s == "" {
+		return
+	}
+	if fb.deferring {
+		fb.queue = append(fb.queue, deferredText{s: s, x: cx, y: y, size: size, fg: fg, border: border, hasBord: true, center: true})
+		return
+	}
 	w, _ := fb.Measure(s, size)
 	fb.DrawBorder(screen, s, cx-w/2, y, size, fg, border)
 }
