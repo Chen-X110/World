@@ -111,14 +111,32 @@ func (ws *WorldServer) ListCharacters() []*Character {
 	return out
 }
 
+func cloneCharacter(c *Character) *Character {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if len(c.Inventory) > 0 {
+		cp.Inventory = make([]BagItem, len(c.Inventory))
+		copy(cp.Inventory, c.Inventory)
+	}
+	if len(c.Storage) > 0 {
+		cp.Storage = make([]BagItem, len(c.Storage))
+		copy(cp.Storage, c.Storage)
+	}
+	if len(c.Equipped) > 0 {
+		cp.Equipped = make(map[int]BagItem, len(c.Equipped))
+		for k, v := range c.Equipped {
+			cp.Equipped[k] = v
+		}
+	}
+	return &cp
+}
+
 func (ws *WorldServer) ActiveCharacter() *Character {
 	ws.mu.RLock()
 	defer ws.mu.RUnlock()
-	if ws.activeChar == nil {
-		return nil
-	}
-	cp := *ws.activeChar
-	return &cp
+	return cloneCharacter(ws.activeChar)
 }
 
 func (ws *WorldServer) ActiveMap() *assets.GameMap {
@@ -155,14 +173,57 @@ func recalcCharacterStats(c *Character, db *ContentDB) {
 	if c.Level < 1 {
 		c.Level = 1
 	}
-	c.MaxHP = 220 + c.Level*68 + c.Con*15
-	c.MaxMP = 120 + c.Level*36 + c.Int*12
+	bonusHP := 0
+	bonusMP := 0
+	atkMin := 12 + c.Str*2 + c.Level*3
+	atkMax := 20 + c.Str*3 + c.Level*5
+	defStr := 10 + c.Con*2 + c.Level*2
+	defAgi := 10 + c.Agi*2 + c.Level*2
+	defMag := 10 + c.Int*2 + c.Level*2
+
+	for _, eq := range c.Equipped {
+		if db != nil {
+			if def := db.GetItemDef(eq.ID); def != nil {
+				atkMin += def.AtkMin
+				atkMax += def.AtkMax
+				defStr += def.DefStr
+				defAgi += def.DefAgi
+				defMag += def.DefMag
+				for _, pv := range [][2]int{{def.Power1, def.PowerValue1}, {def.Power2, def.PowerValue2}, {def.Power3, def.PowerValue3}} {
+					switch pv[0] {
+					case 11: // POWER_HPMAX
+						bonusHP += pv[1]
+					case 13: // POWER_MPMAX
+						bonusMP += pv[1]
+					case 58, 59, 60: // POWER_ATK_STR / AGI / MAGIC
+						atkMin += pv[1]
+						atkMax += pv[1]
+					case 61: // POWER_DEF_STR
+						defStr += pv[1]
+					case 62: // POWER_DEF_AGI
+						defAgi += pv[1]
+					case 63: // POWER_DEF_MAGIC
+						defMag += pv[1]
+					}
+				}
+			}
+		}
+	}
+
+	c.MaxHP = 220 + c.Level*68 + c.Con*15 + bonusHP
+	c.MaxMP = 120 + c.Level*36 + c.Int*12 + bonusMP
 	if c.HP <= 0 || c.HP > c.MaxHP {
 		c.HP = c.MaxHP
 	}
 	if c.MP <= 0 || c.MP > c.MaxMP {
 		c.MP = c.MaxMP
 	}
+	c.AtkMin = atkMin
+	c.AtkMax = atkMax
+	c.DefStr = defStr
+	c.DefAgi = defAgi
+	c.DefMag = defMag
+	c.CombatPower = c.Level*320 + (atkMin+atkMax)*4 + (defStr+defAgi+defMag)*2 + (c.Str+c.Con+c.Int+c.Agi)*18 + len(c.Equipped)*180
 	c.MaxExp = db.RequiredExpForLevel(c.Level)
 }
 
@@ -201,18 +262,13 @@ func (ws *WorldServer) CreateCharacter(name, race, job string, sex int, startMap
 		Gold:     ws.rules.StarterWallet.Gold,
 		Silver:   ws.rules.StarterWallet.Silver,
 		Coins:    ws.rules.StarterWallet.Coins,
-		MapID:    startMapID,
-		GX:       20,
-		GY:       20,
-		Dir:      3,
-		Inventory: []BagItem{
-			{ID: 100156, Name: "人物经验卷(15000)", Count: 5, IconIdx: 73, Kind: "consumable", Desc: "使用后获得 15000 点角色经验 (受 mods 倍率加成)"},
-			{ID: 10001, Name: "回城卷轴", Count: 10, IconIdx: 26, Kind: "consumable", Desc: "使用后立即传回新月古镇广场"},
-			{ID: 10002, Name: "金创药", Count: 20, IconIdx: 17, Kind: "consumable", Desc: "恢复角色 500 点生命值"},
-			{ID: 10003, Name: "还魂甘露", Count: 15, IconIdx: 64, Kind: "consumable", Desc: "恢复角色 300 点魔法值"},
-			{ID: 10004, Name: "宠物烤肉", Count: 10, IconIdx: 69, Kind: "consumable", Desc: "喂养出战宠物，恢复状态并提升经验"},
-			{ID: 20001, Name: "新手圣剑", Count: 1, IconIdx: 6, Kind: "equip", Desc: "攻击 +45，适合前期冒险"},
-		},
+		MapID:     startMapID,
+		GX:        20,
+		GY:        20,
+		Dir:       3,
+		Inventory: buildStarterInventory(ws.content),
+		Equipped:  buildStarterEquipped(ws.content),
+		Storage:   buildStarterStorage(ws.content),
 		ActiveTitle:     "给力！",
 		PetName:         "苍穹神鹰",
 		PetSprID:        500,
@@ -222,14 +278,14 @@ func (ws *WorldServer) CreateCharacter(name, race, job string, sex int, startMap
 		ClaimedAchieves: map[string]bool{},
 		CreatedAt:       time.Now(),
 	}
+	ensureCharExtra(c, ws.content)
 	recalcCharacterStats(c, ws.content)
 	ws.save.NextCharID++
 	ws.save.Characters = append(ws.save.Characters, c)
 	ws.save.LastCharID = c.ID
 	ws.persistSaveLocked()
 
-	cp := *c
-	return &cp, nil
+	return cloneCharacter(c), nil
 }
 
 func (ws *WorldServer) SelectCharacter(charID int) (*Character, error) {
@@ -247,7 +303,8 @@ func (ws *WorldServer) SelectCharacter(charID int) (*Character, error) {
 		return nil, fmt.Errorf("角色 %d 不存在", charID)
 	}
 	ws.activeChar = target
-	ensureCharExtra(ws.activeChar)
+	ensureCharExtra(ws.activeChar, ws.content)
+	recalcCharacterStats(ws.activeChar, ws.content)
 	ws.save.LastCharID = target.ID
 	if err := ws.enterMapLocked(target.MapID, target.GX, target.GY); err != nil {
 		// Fallback to Map 14 if saved map fails
@@ -255,8 +312,7 @@ func (ws *WorldServer) SelectCharacter(charID int) (*Character, error) {
 	}
 	ws.persistSaveLocked()
 	ws.setNoticeLocked(fmt.Sprintf("欢迎回到世界OL · %s", ws.content.MapDisplayName(target.MapID)))
-	cp := *target
-	return &cp, nil
+	return cloneCharacter(target), nil
 }
 
 func findNearestWalkable(m *assets.GameMap, gx, gy int) (int, int) {

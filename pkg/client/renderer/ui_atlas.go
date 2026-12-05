@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"fmt"
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -10,10 +11,13 @@ import (
 )
 
 // UIAtlas caches official common/*.png + .fr UI spritesheets (508, 510, 701, 707, 216, 237, 238, 2)
+// and item grade backIcons (common/ic0.png..ic5.png)
 // so every HUD icon, frame, button, HP/MP bar, currency icon, and pixel number uses authentic WorldOL art.
 type UIAtlas struct {
-	res  *assets.Resolver
-	sets map[int]*cachedImgSet
+	res       *assets.Resolver
+	sets      map[int]*cachedImgSet
+	backIcons [6]*ebiten.Image
+	backReady bool
 }
 
 func NewUIAtlas(res *assets.Resolver) *UIAtlas {
@@ -21,6 +25,28 @@ func NewUIAtlas(res *assets.Resolver) *UIAtlas {
 		res:  res,
 		sets: make(map[int]*cachedImgSet, 16),
 	}
+}
+
+// DrawBackIcon draws official item rarity backdrop common/ic<grade>.png (0..5) centered at (cx, cy),
+// matching GameView.getBackIcon + GIcon.paint (GIcon.java:168-174).
+func (a *UIAtlas) DrawBackIcon(screen *ebiten.Image, grade int, cx, cy float64) {
+	if a == nil || grade < 0 || grade >= len(a.backIcons) {
+		return
+	}
+	if !a.backReady {
+		a.backReady = true
+		for i := 0; i < len(a.backIcons); i++ {
+			if img, err := a.res.Loader().LoadPNG(fmt.Sprintf("common/ic%d.png", i)); err == nil && img != nil {
+				a.backIcons[i] = ebiten.NewImageFromImage(img)
+			}
+		}
+	}
+	bi := a.backIcons[grade]
+	if bi == nil {
+		return
+	}
+	b := bi.Bounds()
+	DrawTransformedRegion(screen, bi, 0, 0, b.Dx(), b.Dy(), assets.TransNone, cx, cy, 3)
 }
 
 func (a *UIAtlas) get(id int) *cachedImgSet {

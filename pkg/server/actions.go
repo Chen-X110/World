@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -36,7 +37,112 @@ func DefaultIconForItem(it BagItem) int {
 	}
 }
 
-func ensureCharExtra(c *Character) {
+// buildStarterInventory builds an authentic starter bag directly from reference305/items.json.
+func buildStarterInventory(db *ContentDB) []BagItem {
+	type spec struct {
+		id    int
+		count int
+	}
+	realIDs := []spec{
+		{22, 50},    // 活力药草
+		{21, 20},    // 治疗药水
+		{351, 15},   // 法力药水
+		{40003, 10}, // 传送石
+		{2056, 1},   // 百炼银龙剑 (单手剑 icon=8030)
+		{20711, 1},  // 虎啸长刀 (双手刀 icon=8197)
+		{20003, 1},  // 宽宏之杖 (法杖 icon=8397)
+		{20512, 1},  // 击天长弓 (长弓 icon=8652)
+		{747, 1},    // 圣诞衣服 (胸 icon=6137)
+		{748, 1},    // 圣诞长裤 (裤 icon=7089)
+		{749, 1},    // 圣诞帽 (头 icon=10077)
+		{2017, 1},   // 萍踪护肩 (肩 icon=4027)
+		{13510, 1},  // 侠义披风 (背 icon=5001)
+		{31000, 1},  // 白狼 (坐骑 icon=14017)
+		{31001, 1},  // 猛虎坐骑 (坐骑 icon=14009)
+		{9002, 1},   // 御风护手
+		{9004, 1},   // 御风护腰
+		{9006, 1},   // 御风软靴
+		{11648, 1},  // MJ魔戒
+		{14003, 1},  // 力量项链
+		{3192, 1},   // 战士秘卷-钢铁意志
+		{40021, 5},  // 装备强化卷
+	}
+	out := make([]BagItem, 0, len(realIDs))
+	if db != nil && len(db.Items) > 0 {
+		for _, sp := range realIDs {
+			if def := db.GetItemDef(sp.id); def != nil {
+				out = append(out, BagItemFromDef(def, sp.count))
+			}
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, BagItem{ID: 22, Name: "活力药草", Count: 50, IconIdx: 37, Type: 28, Grade: 2, Kind: "consumable"})
+	}
+	return out
+}
+
+func buildStarterEquipped(db *ContentDB) map[int]BagItem {
+	eq := make(map[int]BagItem, 4)
+	if db == nil {
+		return eq
+	}
+	// Starter authentic gear worn on paper-doll (slot 8=weapon, 5=clothes, 12=trousers, 15=mount)
+	for slot, id := range map[int]int{
+		8:  20300, // 青铜剑 (8001)
+		5:  2101,  // 云卿锦袍 (6082)
+		12: 2009,  // 萍踪护腿 (7049)
+	} {
+		if def := db.GetItemDef(id); def != nil {
+			eq[slot] = BagItemFromDef(def, 1)
+		}
+	}
+	return eq
+}
+
+func buildStarterStorage(db *ContentDB) []BagItem {
+	out := make([]BagItem, 0, 4)
+	if db == nil {
+		return out
+	}
+	for _, sp := range []struct{ id, cnt int }{{15000, 1}, {13512, 1}, {31002, 1}, {1000, 20}} {
+		if def := db.GetItemDef(sp.id); def != nil {
+			out = append(out, BagItemFromDef(def, sp.cnt))
+		}
+	}
+	return out
+}
+
+func enrichBagItem(it *BagItem, db *ContentDB) {
+	if it == nil {
+		return
+	}
+	if db != nil {
+		if def := db.GetItemDef(it.ID); def != nil {
+			it.Name = def.Name
+			it.Type = def.Type
+			it.Grade = def.Grade
+			it.EquipIcon = def.Icon
+			it.Price = def.Price
+			it.IconIdx = CommonBagIcon(def)
+			if IsEquippableType(def.Type) {
+				it.Kind = "equip"
+			} else if def.Type == 25 || def.Type == 29 || def.Type == 30 || def.Type == 33 {
+				it.Kind = "material"
+			} else {
+				it.Kind = "consumable"
+			}
+			if it.Desc == "" {
+				it.Desc = def.Info
+			}
+			return
+		}
+	}
+	if it.IconIdx == 0 {
+		it.IconIdx = DefaultIconForItem(*it)
+	}
+}
+
+func ensureCharExtra(c *Character, db *ContentDB) {
 	if c == nil {
 		return
 	}
@@ -56,10 +162,31 @@ func ensureCharExtra(c *Character) {
 	if c.ClaimedAchieves == nil {
 		c.ClaimedAchieves = map[string]bool{}
 	}
+	if c.Equipped == nil {
+		c.Equipped = buildStarterEquipped(db)
+	}
+	// Migrate legacy mock starter items (IDs 100156/10001..10004/20001) gracefully by adding real reference305 gear
+	hasRealEquip := false
 	for i := range c.Inventory {
-		if c.Inventory[i].IconIdx == 0 {
-			c.Inventory[i].IconIdx = DefaultIconForItem(c.Inventory[i])
+		enrichBagItem(&c.Inventory[i], db)
+		if db != nil && db.GetItemDef(c.Inventory[i].ID) != nil && IsEquippableType(c.Inventory[i].Type) {
+			hasRealEquip = true
 		}
+	}
+	if !hasRealEquip && db != nil && len(db.Items) > 0 {
+		for _, realIt := range buildStarterInventory(db) {
+			addItemLocked(c, realIt)
+		}
+	}
+	if len(c.Storage) == 0 && db != nil && len(db.Items) > 0 {
+		c.Storage = buildStarterStorage(db)
+	}
+	for slot, eq := range c.Equipped {
+		enrichBagItem(&eq, db)
+		c.Equipped[slot] = eq
+	}
+	for i := range c.Storage {
+		enrichBagItem(&c.Storage[i], db)
 	}
 }
 
@@ -135,7 +262,7 @@ func addItemLocked(c *Character, item BagItem) {
 	c.Inventory = append(c.Inventory, item)
 }
 
-// UseBagItem uses an item at bag index, applying its real gameplay effect.
+// UseBagItem uses or equips an item at bag index, applying its real gameplay effect.
 func (ws *WorldServer) UseBagItem(idx int) bool {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -143,9 +270,13 @@ func (ws *WorldServer) UseBagItem(idx int) bool {
 	if c == nil || idx < 0 || idx >= len(c.Inventory) {
 		return false
 	}
-	ensureCharExtra(c)
+	ensureCharExtra(c, ws.content)
 	it := &c.Inventory[idx]
 	name := it.Name
+
+	if it.Kind == "equip" || IsEquippableType(it.Type) {
+		return ws.equipBagItemLocked(c, idx)
+	}
 
 	switch {
 	case strings.Contains(name, "经验"):
@@ -165,16 +296,16 @@ func (ws *WorldServer) UseBagItem(idx int) bool {
 		c.HP = c.MaxHP
 		c.MP = c.MaxMP
 		ws.setNoticeLocked(fmt.Sprintf("使用 %s，经验 +%d (Lv.%d)", name, scaled, c.Level))
-	case strings.Contains(name, "回城"):
+	case strings.Contains(name, "回城") || strings.Contains(name, "传送石"):
 		_ = ws.enterMapLocked(14, 20, 20)
-		ws.setNoticeLocked("使用回城卷轴，已返回新月古镇广场")
-	case strings.Contains(name, "金创") || strings.Contains(name, "红药"):
+		ws.setNoticeLocked(fmt.Sprintf("使用 %s，已返回新月古镇广场", name))
+	case strings.Contains(name, "金创") || strings.Contains(name, "治疗") || strings.Contains(name, "红药") || strings.Contains(name, "活力药草"):
 		c.HP += 500
 		if c.HP > c.MaxHP {
 			c.HP = c.MaxHP
 		}
 		ws.setNoticeLocked(fmt.Sprintf("使用 %s，HP 恢复至 %d/%d", name, c.HP, c.MaxHP))
-	case strings.Contains(name, "甘露") || strings.Contains(name, "魔") || strings.Contains(name, "蓝药"):
+	case strings.Contains(name, "甘露") || strings.Contains(name, "法力") || strings.Contains(name, "蓝药"):
 		c.MP += 300
 		if c.MP > c.MaxMP {
 			c.MP = c.MaxMP
@@ -183,10 +314,9 @@ func (ws *WorldServer) UseBagItem(idx int) bool {
 	case strings.Contains(name, "烤肉") || strings.Contains(name, "口粮"):
 		c.PetLevel++
 		ws.setNoticeLocked(fmt.Sprintf("喂养宠物 %s，宠物升至 Lv.%d!", c.PetName, c.PetLevel))
-	case it.Kind == "equip":
-		ws.setNoticeLocked(fmt.Sprintf("已装备 [%s]，战力已计入面板", name))
-		ws.persistSaveLocked()
-		return true
+	case it.Type == 31: // 技能书
+		c.SkillPts += 25
+		ws.setNoticeLocked(fmt.Sprintf("研习 [%s]，技能点 +25 (当前 %d)", name, c.SkillPts))
 	default:
 		ws.setNoticeLocked(fmt.Sprintf("使用了 %s", name))
 	}
@@ -196,6 +326,200 @@ func (ws *WorldServer) UseBagItem(idx int) bool {
 		c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
 	}
 	ws.persistSaveLocked()
+	return true
+}
+
+// EquipBagItem equips an equipment item from bag into its official PlayerBag slot (0..17).
+func (ws *WorldServer) EquipBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	ensureCharExtra(c, ws.content)
+	return ws.equipBagItemLocked(c, idx)
+}
+
+func (ws *WorldServer) equipBagItemLocked(c *Character, idx int) bool {
+	it := c.Inventory[idx]
+	slots := EquipSlotsForType(it.Type)
+	if len(slots) == 0 {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 无法装备", it.Name))
+		return false
+	}
+	if c.Equipped == nil {
+		c.Equipped = make(map[int]BagItem, 8)
+	}
+	// Choose target slot (official PlayerBag.equipItem / equipWeapon rules)
+	targetSlot := slots[0]
+	if len(slots) == 2 {
+		if IsTwoHandWeaponType(it.Type) {
+			// Two-hand weapon occupies slot 8 and returns slot 10 to bag if occupied
+			targetSlot = 8
+			if off, ok := c.Equipped[10]; ok {
+				delete(c.Equipped, 10)
+				off.Count = 1
+				c.Inventory = append(c.Inventory, off)
+			}
+		} else {
+			// Single-hand weapon or ring: prefer empty slot among [slots[0], slots[1]]
+			if _, used0 := c.Equipped[slots[0]]; used0 {
+				if _, used1 := c.Equipped[slots[1]]; !used1 {
+					// If slot 8 currently has a two-hand weapon, replace slot 8 instead of dual-wielding
+					if slots[0] == 8 && IsTwoHandWeaponType(c.Equipped[8].Type) {
+						targetSlot = 8
+					} else {
+						targetSlot = slots[1]
+					}
+				}
+			}
+		}
+	}
+
+	// Remove 1 copy from bag
+	toEquip := it
+	toEquip.Count = 1
+	if c.Inventory[idx].Count > 1 {
+		c.Inventory[idx].Count--
+	} else {
+		c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+	}
+
+	// Swap any previously equipped item back to bag
+	if prev, ok := c.Equipped[targetSlot]; ok {
+		prev.Count = 1
+		c.Inventory = append(c.Inventory, prev)
+	}
+	c.Equipped[targetSlot] = toEquip
+	recalcCharacterStats(c, ws.content)
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("已装备 [%s] (战力 %d)", toEquip.Name, c.CombatPower))
+	return true
+}
+
+// UnequipSlot unequips an item from official equip slot 0..17 back to the bag.
+func (ws *WorldServer) UnequipSlot(slot int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || c.Equipped == nil {
+		return false
+	}
+	eq, ok := c.Equipped[slot]
+	if !ok {
+		return false
+	}
+	delete(c.Equipped, slot)
+	eq.Count = 1
+	c.Inventory = append(c.Inventory, eq)
+	recalcCharacterStats(c, ws.content)
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("已卸下 [%s] 并放回背包", eq.Name))
+	return true
+}
+
+// DecomposeBagItem dismantles an equipment item into coins & material (2.ui 分解 tab).
+func (ws *WorldServer) DecomposeBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	ensureCharExtra(c, ws.content)
+	it := c.Inventory[idx]
+	if it.Kind != "equip" && !IsEquippableType(it.Type) {
+		ws.setNoticeLocked("只有装备可以进行分解")
+		return false
+	}
+	gainCoins := int64(max(200, (it.Grade+1)*450+it.Price/4))
+	c.Coins += gainCoins
+	c.Inventory[idx].Count--
+	if c.Inventory[idx].Count <= 0 {
+		c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+	}
+	if def := ws.content.GetItemDef(40021); def != nil && it.Grade >= 2 {
+		addItemLocked(c, BagItemFromDef(def, 1))
+		ws.setNoticeLocked(fmt.Sprintf("分解 [%s] 获得 %d 铜币 + 装备强化卷 x1", it.Name, gainCoins))
+	} else {
+		ws.setNoticeLocked(fmt.Sprintf("分解 [%s] 获得 %d 铜币", it.Name, gainCoins))
+	}
+	ws.persistSaveLocked()
+	return true
+}
+
+// StoreBagItem moves an item from bag into 移动仓库 (Storage).
+func (ws *WorldServer) StoreBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	it := c.Inventory[idx]
+	c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+	// Stack in storage if non-equip and matching ID
+	merged := false
+	if it.Kind != "equip" && !IsEquippableType(it.Type) {
+		for i := range c.Storage {
+			if c.Storage[i].ID == it.ID && c.Storage[i].Name == it.Name {
+				c.Storage[i].Count += it.Count
+				merged = true
+				break
+			}
+		}
+	}
+	if !merged {
+		c.Storage = append(c.Storage, it)
+	}
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("已将 [%s] 存入移动仓库", it.Name))
+	return true
+}
+
+// TakeStorageItem moves an item from 移动仓库 (Storage) back to bag.
+func (ws *WorldServer) TakeStorageItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Storage) {
+		return false
+	}
+	it := c.Storage[idx]
+	c.Storage = append(c.Storage[:idx], c.Storage[idx+1:]...)
+	if it.Kind == "equip" || IsEquippableType(it.Type) {
+		c.Inventory = append(c.Inventory, it)
+	} else {
+		addItemLocked(c, it)
+	}
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("已从移动仓库取出 [%s]", it.Name))
+	return true
+}
+
+// SellBagItem sells an item from bag at an NPC shop for coins.
+func (ws *WorldServer) SellBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	it := c.Inventory[idx]
+	unit := it.Price
+	if unit <= 0 {
+		if def := ws.content.GetItemDef(it.ID); def != nil && def.Price > 0 {
+			unit = def.Price
+		} else {
+			unit = 50
+		}
+	}
+	gain := int64(max(10, unit/2)) * int64(max(1, it.Count))
+	c.Coins += gain
+	c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("出售 [%s] 获得 %d 铜币", it.Name, gain))
 	return true
 }
 
@@ -213,7 +537,7 @@ func (ws *WorldServer) DiscardBagItem(idx int) {
 	ws.setNoticeLocked(fmt.Sprintf("已丢弃 %s", name))
 }
 
-// SortBag merges duplicate stacks and orders items cleanly (for 2.ui 整理 button ev=238).
+// SortBag merges stackable items and sorts by official PlayerBag.refreshBag order (type -> grade desc -> id).
 func (ws *WorldServer) SortBag() {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -227,17 +551,28 @@ func (ws *WorldServer) SortBag() {
 			continue
 		}
 		found := false
-		for i := range merged {
-			if merged[i].ID == it.ID && merged[i].Name == it.Name {
-				merged[i].Count += it.Count
-				found = true
-				break
+		if it.Kind != "equip" && !IsEquippableType(it.Type) {
+			for i := range merged {
+				if merged[i].ID == it.ID && merged[i].Name == it.Name {
+					merged[i].Count += it.Count
+					found = true
+					break
+				}
 			}
 		}
 		if !found {
 			merged = append(merged, it)
 		}
 	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].Type != merged[j].Type {
+			return merged[i].Type < merged[j].Type
+		}
+		if merged[i].Grade != merged[j].Grade {
+			return merged[i].Grade > merged[j].Grade
+		}
+		return merged[i].ID < merged[j].ID
+	})
 	c.Inventory = merged
 	ws.persistSaveLocked()
 	ws.setNoticeLocked("背包整理完成")
@@ -287,7 +622,7 @@ func (ws *WorldServer) TogglePet() {
 	if c == nil {
 		return
 	}
-	ensureCharExtra(c)
+	ensureCharExtra(c, ws.content)
 	c.PetActive = !c.PetActive
 	ws.persistSaveLocked()
 	if c.PetActive {
@@ -305,7 +640,7 @@ func (ws *WorldServer) SwitchPetSprite(sprID int, name string) {
 	if c == nil {
 		return
 	}
-	ensureCharExtra(c)
+	ensureCharExtra(c, ws.content)
 	c.PetSprID = sprID
 	c.PetName = name
 	ws.persistSaveLocked()
@@ -320,7 +655,7 @@ func (ws *WorldServer) FeedPet() {
 	if c == nil {
 		return
 	}
-	ensureCharExtra(c)
+	ensureCharExtra(c, ws.content)
 	if c.Coins < 500 {
 		ws.setNoticeLocked("铜币不足 (喂养需要 500 铜币)")
 		return
@@ -339,7 +674,7 @@ func (ws *WorldServer) ClaimMail(mailID string, gold int64, bonus *BagItem) bool
 	if c == nil {
 		return false
 	}
-	ensureCharExtra(c)
+	ensureCharExtra(c, ws.content)
 	if c.ClaimedMails[mailID] {
 		ws.setNoticeLocked("该邮件附件已领取")
 		return false
@@ -362,7 +697,7 @@ func (ws *WorldServer) ClaimAchievement(achID string, gold int64, exp int64) boo
 	if c == nil {
 		return false
 	}
-	ensureCharExtra(c)
+	ensureCharExtra(c, ws.content)
 	if c.ClaimedAchieves[achID] {
 		ws.setNoticeLocked("该成就奖励已领取")
 		return false

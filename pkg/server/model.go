@@ -17,12 +17,16 @@ var RacePresets = []RacePreset{
 }
 
 type BagItem struct {
-	ID      int    `json:"id"`
-	Name    string `json:"name"`
-	Count   int    `json:"count"`
-	IconIdx int    `json:"iconIdx,omitempty"` // common/1.png frame index
-	Kind    string `json:"kind,omitempty"`    // consumable / equip / material
-	Desc    string `json:"desc,omitempty"`
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	Count     int    `json:"count"`
+	IconIdx   int    `json:"iconIdx,omitempty"`   // common/1.png frame index (0..94)
+	Type      int    `json:"type,omitempty"`      // official Item.type (0..39)
+	Grade     int    `json:"grade,omitempty"`     // official Item.grade (0..5)
+	EquipIcon int    `json:"equipIcon,omitempty"` // official GameSprite fragment ID
+	Price     int    `json:"price,omitempty"`     // official sell price in coins
+	Kind      string `json:"kind,omitempty"`      // consumable / equip / material
+	Desc      string `json:"desc,omitempty"`
 }
 
 type ChatMessage struct {
@@ -49,6 +53,12 @@ type Character struct {
 	Con             int             `json:"con"`
 	Int             int             `json:"int"`
 	Agi             int             `json:"agi"`
+	AtkMin          int             `json:"atkMin,omitempty"`
+	AtkMax          int             `json:"atkMax,omitempty"`
+	DefStr          int             `json:"defStr,omitempty"`
+	DefAgi          int             `json:"defAgi,omitempty"`
+	DefMag          int             `json:"defMag,omitempty"`
+	CombatPower     int             `json:"combatPower,omitempty"`
 	SkillPts        int             `json:"skillPts"`
 	AttrPts         int             `json:"attrPts"`
 	Gold            int64           `json:"gold"`
@@ -59,6 +69,8 @@ type Character struct {
 	GY              int             `json:"gy"`
 	Dir             int             `json:"dir"` // 0=right, 1=left, 2=down, 3=up
 	Inventory       []BagItem       `json:"inventory"`
+	Equipped        map[int]BagItem `json:"equipped,omitempty"` // slotPos 0..17 -> real equipped BagItem
+	Storage         []BagItem       `json:"storage,omitempty"`  // 移动仓库 items
 	ActiveTitle     string          `json:"activeTitle,omitempty"`
 	PetName         string          `json:"petName,omitempty"`
 	PetSprID        int             `json:"petSprId,omitempty"`

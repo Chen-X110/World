@@ -10,6 +10,7 @@ import (
 
 type loadedFrag struct {
 	localID int8
+	bucket  int // orig FileNameID / 1000 (6 = clothes/torso anchor for cloakSprite!)
 	img     *ebiten.Image
 	frames  []assets.FrameRect
 	byID    map[int8]int
@@ -21,6 +22,7 @@ type SpritePlayer struct {
 	ID         int
 	Def        *assets.SpriteDef
 	SimpleImg  *ebiten.Image
+	Cloak      *SpritePlayer
 	frags      map[int8]*loadedFrag
 	animIdx    int
 	stepIdx    int
@@ -132,6 +134,9 @@ func (sp *SpritePlayer) SetAnimIndex(idx int) {
 	if idx < 0 {
 		idx += len(sp.Def.Animations)
 	}
+	if sp.Cloak != nil && sp.Cloak.AnimCount() > 0 {
+		sp.Cloak.SetAnimIndex(idx % sp.Cloak.AnimCount())
+	}
 	if sp.animIdx == idx {
 		return
 	}
@@ -141,7 +146,13 @@ func (sp *SpritePlayer) SetAnimIndex(idx int) {
 }
 
 func (sp *SpritePlayer) Update() {
-	if sp == nil || sp.Def == nil || len(sp.Def.Animations) == 0 {
+	if sp == nil {
+		return
+	}
+	if sp.Cloak != nil {
+		sp.Cloak.Update()
+	}
+	if sp.Def == nil || len(sp.Def.Animations) == 0 {
 		return
 	}
 	// Classic WorldOL animation ticks at ~12-15 Hz (every 4 frames at 60 FPS)
@@ -196,6 +207,23 @@ func (sp *SpritePlayer) Draw(screen *ebiten.Image, x, y float64, mirror bool) {
 		return
 	}
 	frame := sp.Def.Frames[frameID]
+	// 1:1 with Frame.updateCloakCoord (Frame.java:119-156):
+	// Cloak anchors to the current frame's bucket==6 (torso/clothes) center coordinate!
+	if sp.Cloak != nil {
+		cx, cy := x, y-22
+		for _, part := range frame.Parts {
+			if lf := sp.frags[part.FrLocalID]; lf != nil && lf.bucket == 6 {
+				if mirror {
+					cx = x - float64(part.CenterX)
+				} else {
+					cx = x + float64(part.CenterX)
+				}
+				cy = y + float64(part.CenterY)
+				break
+			}
+		}
+		sp.Cloak.Draw(screen, cx, cy, mirror)
+	}
 	for _, part := range frame.Parts {
 		lf := sp.frags[part.FrLocalID]
 		if lf == nil || lf.img == nil {

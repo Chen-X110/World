@@ -163,3 +163,102 @@ func TestAll595NPCSpritesAndFeatureActions(t *testing.T) {
 		t.Fatal("ChatMessages missing sent message")
 	}
 }
+
+func TestItemsDBEquipStorageDecomposeAndShops(t *testing.T) {
+	assetsDir := testAssetsDir(t)
+	res := assets.NewResolver(assets.NewLoader(assetsDir))
+	srv := NewWorldServer(res, assetsDir, t.TempDir(), t.TempDir())
+	db := srv.Content()
+
+	if len(db.Items) < 2500 {
+		t.Fatalf("expected >= 2500 official items from reference305/items.json, got %d", len(db.Items))
+	}
+	if len(db.Shops) < 5 {
+		t.Fatalf("expected >= 5 official shops loaded from bundle/shops, got %d", len(db.Shops))
+	}
+	t.Logf("Loaded %d real official items and %d official shops", len(db.Items), len(db.Shops))
+
+	ch, err := srv.CreateCharacter("换装测试", "东方", "侠客", 0, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err = srv.SelectCharacter(ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	basePower := ch.CombatPower
+	if len(ch.Equipped) < 3 {
+		t.Fatalf("expected starter equipped slots, got %d", len(ch.Equipped))
+	}
+
+	// Equip 百炼银龙剑 (2056) & 圣诞衣服 (747) & 白狼 (31000) from real starter bag
+	equippedCount := 0
+	for _, targetID := range []int{2056, 747, 749, 2017, 13510, 31000} {
+		cur := srv.ActiveCharacter()
+		for idx, it := range cur.Inventory {
+			if it.ID == targetID {
+				if !srv.EquipBagItem(idx) {
+					t.Fatalf("EquipBagItem failed for id=%d (%s)", targetID, it.Name)
+				}
+				equippedCount++
+				break
+			}
+		}
+	}
+	if equippedCount != 6 {
+		t.Fatalf("expected 6 real items equipped, got %d", equippedCount)
+	}
+	after := srv.ActiveCharacter()
+	if after.CombatPower <= basePower {
+		t.Fatalf("expected CombatPower to increase after equipping high-grade gear: before=%d after=%d", basePower, after.CombatPower)
+	}
+	if after.Equipped[15].ID != 31000 || after.Equipped[5].ID != 747 || after.Equipped[7].ID != 749 {
+		t.Fatalf("unexpected equipped slots: mount=%d clothes=%d head=%d", after.Equipped[15].ID, after.Equipped[5].ID, after.Equipped[7].ID)
+	}
+
+	// Unequip mount slot 15
+	if !srv.UnequipSlot(15) {
+		t.Fatal("UnequipSlot(15) failed")
+	}
+	if _, still := srv.ActiveCharacter().Equipped[15]; still {
+		t.Fatal("slot 15 should be empty after UnequipSlot")
+	}
+
+	// Store -> Take roundtrip with 移动仓库
+	storBefore := len(srv.ActiveCharacter().Storage)
+	if !srv.StoreBagItem(0) {
+		t.Fatal("StoreBagItem(0) failed")
+	}
+	if len(srv.ActiveCharacter().Storage) < storBefore {
+		t.Fatal("Storage count did not reflect stored item")
+	}
+	if !srv.TakeStorageItem(0) {
+		t.Fatal("TakeStorageItem(0) failed")
+	}
+
+	// Decompose an equip item
+	cur := srv.ActiveCharacter()
+	coinsBefore := cur.Coins
+	decomposed := false
+	for idx, it := range cur.Inventory {
+		if IsEquippableType(it.Type) {
+			if srv.DecomposeBagItem(idx) {
+				decomposed = true
+				break
+			}
+		}
+	}
+	if !decomposed || srv.ActiveCharacter().Coins <= coinsBefore {
+		t.Fatalf("DecomposeBagItem failed or did not award coins")
+	}
+
+	// Verify SortBag & MallItems & real shop 202
+	srv.SortBag()
+	if sh := db.GetShop(202); sh == nil || len(sh.Rows) < 20 {
+		t.Fatalf("expected real shop 202 with >= 20 rows, got %v", sh)
+	}
+	if mall := db.MallItems(0); len(mall) < 10 {
+		t.Fatalf("expected >= 10 real MallItems(0), got %d", len(mall))
+	}
+	t.Logf("Verified real equip (CombatPower %d -> %d), unequip, 移动仓库, 分解, 整理, and shops!", basePower, after.CombatPower)
+}

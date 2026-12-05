@@ -51,6 +51,8 @@ type WorldScene struct {
 	playerMirr  bool
 	playerDir   int // 0=right, 1=left, 2=down, 3=up
 	playerSpr   *renderer.SpritePlayer
+	playerHead  *renderer.SpritePlayer
+	playerPDKey string
 	headMale    *renderer.SpritePlayer
 	headFemale  *renderer.SpritePlayer
 	petSpr      *renderer.SpritePlayer
@@ -65,6 +67,11 @@ type WorldScene struct {
 	overlayTab   int
 	overlaySel   int
 	pageIdx      int
+	bagTopTab    int  // 0=装备, 1=摆摊, 2=分解, 3=附魔 (2.ui ev=240)
+	bagInStorage bool // true when viewing 移动仓库 in 2.ui
+	bagInspect   bool // true when 查询 mode is toggled in 2.ui
+	activeShopID int  // real shop ID opened from NPC or HUD (default 202/204)
+	shopSubTab   int  // 42.ui 0=购买 / 1=出售, or 201.ui mall category 0..3
 	mapRegionIdx int
 	wmTick       int
 	wmImg        *ebiten.Image
@@ -138,13 +145,75 @@ func (w *WorldScene) SyncFromServer() {
 		w.playerPX = float64(ch.GX*assets.MapTileSize + 12)
 		w.playerPY = float64(ch.GY*assets.MapTileSize + 18)
 	}
-	w.playerSpr = w.getSprite(ch.SprID)
+	w.rebuildPlayerPaperDoll(ch)
 	if ch.PetSprID > 0 {
 		if ps := w.getSprite(ch.PetSprID); ps != nil {
 			w.petSpr = ps
 		}
 	}
 	w.centerCameraOnPlayer()
+}
+
+// buildPaperDollSpec builds the exact GameSprite appearance spec from the character's live equipped slots.
+func buildPaperDollSpec(ch *server.Character) renderer.PaperDollSpec {
+	spec := renderer.PaperDollSpec{
+		Sex: ch.Sex & 1,
+	}
+	if ch.Equipped == nil {
+		return spec
+	}
+	if eq, ok := ch.Equipped[7]; ok && eq.EquipIcon > 0 {
+		spec.HelmetIcon = eq.EquipIcon
+	}
+	// Clothes (slot 5) overridden by Fashion (slot 3) if worn
+	if eq, ok := ch.Equipped[5]; ok && eq.EquipIcon > 0 {
+		spec.ClothesIcon = eq.EquipIcon
+	}
+	if eq, ok := ch.Equipped[3]; ok && eq.EquipIcon > 0 {
+		spec.ClothesIcon = eq.EquipIcon
+	}
+	if eq, ok := ch.Equipped[12]; ok && eq.EquipIcon > 0 {
+		spec.TrousersIcon = eq.EquipIcon
+	}
+	if eq, ok := ch.Equipped[13]; ok && eq.EquipIcon > 0 {
+		spec.ShoulderIcon = eq.EquipIcon
+	}
+	if eq, ok := ch.Equipped[4]; ok && eq.EquipIcon > 0 {
+		spec.BackIcon = eq.EquipIcon
+	}
+	if eq, ok := ch.Equipped[8]; ok && (eq.EquipIcon > 0 || eq.Type > 0) {
+		spec.WeaponLeftIcon = eq.EquipIcon
+		spec.WeaponLeftType = eq.Type
+	}
+	if eq, ok := ch.Equipped[10]; ok && (eq.EquipIcon > 0 || eq.Type > 0) {
+		spec.WeaponRightIcon = eq.EquipIcon
+		spec.WeaponRightType = eq.Type
+	}
+	if eq, ok := ch.Equipped[15]; ok && eq.EquipIcon > 0 {
+		spec.MountIcon = eq.EquipIcon
+	}
+	return spec
+}
+
+func (w *WorldScene) rebuildPlayerPaperDoll(ch *server.Character) {
+	if ch == nil {
+		return
+	}
+	spec := buildPaperDollSpec(ch)
+	key := spec.Key()
+	if w.playerSpr != nil && w.playerPDKey == key {
+		return
+	}
+	if sp, err := renderer.NewPaperDollSprite(w.res, spec); err == nil && sp != nil {
+		w.playerSpr = sp
+		w.playerPDKey = key
+	} else {
+		w.playerSpr = w.getSprite(ch.SprID)
+		w.playerPDKey = key
+	}
+	if hs, err := renderer.NewHeadPortraitSprite(w.res, spec); err == nil && hs != nil {
+		w.playerHead = hs
+	}
 }
 
 func (w *WorldScene) centerCameraOnPlayer() {
@@ -545,9 +614,12 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	// 2. AUTHENTIC TOP-LEFT OFFICIAL HUD (1:1 with MuMu base.apk.1.1 screen_main.png!)
 	// 2a. Silver circular portrait ring (common/216.png frame 0) + dedicated head-only sprite (SPR 1213/1214!)
 	w.atlas.DrawFrameScaled(screen, 216, 0, 2, 0, 56, 56)
-	headSpr := w.headMale
-	if ch.Sex == 1 {
-		headSpr = w.headFemale
+	headSpr := w.playerHead
+	if headSpr == nil {
+		headSpr = w.headMale
+		if ch.Sex == 1 {
+			headSpr = w.headFemale
+		}
 	}
 	if headSpr != nil {
 		headSpr.Draw(screen, 29, 31, false)
@@ -588,7 +660,10 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	w.atlas.DrawFrameClippedW(screen, 707, 8, 144, 37, 0.5)
 
 	// 2d. Official 战斗力 flame banner (common/237.png) + gold pixel digits (common/238.png)
-	power := ch.Level*320 + ch.Str*25 + ch.Con*20 + ch.Int*25 + ch.Agi*20
+	power := ch.CombatPower
+	if power <= 0 {
+		power = ch.Level*320 + ch.Str*25 + ch.Con*20 + ch.Int*25 + ch.Agi*20
+	}
 	w.atlas.DrawFrame(screen, 237, 0, 4, 64, assets.TransNone, 20)
 	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 68)
 

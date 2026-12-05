@@ -50,6 +50,7 @@ type UINode struct {
 	// GIcon / GGameIcon
 	IconImgID   int
 	IconFrame   int
+	IconGrade   int // -1 = none, 0..5 = official common/ic<grade>.png rarity backdrop
 	IconTrans   uint8
 	IconAnchor  int
 	NumSetID    int
@@ -129,6 +130,7 @@ func (lu *LiveUI) buildNode(w *assets.UIWidget) *UINode {
 		TextBorderClr: -1,
 		TextAnchor:    3,
 		IconAnchor:    20,
+		IconGrade:     -1,
 		BgSelFrame:    -1,
 		BarBg:         -1,
 		BarFg:         -1,
@@ -825,8 +827,11 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 		lu.Atlas.DrawFrame(screen, n.BgImgID, bf, bx, by, assets.TransNone, anc)
 	}
 
-	// 4. Icon image (opcode 15 or dynamically bound common/1.png item icon!)
+	// 4. Icon image (opcode 15 or dynamically bound common/1.png item icon + official common/ic0..ic5 rarity backdrop!)
 	if n.IconImgID > 0 && n.IconFrame >= 0 {
+		if n.IconGrade >= 0 && n.IconGrade <= 5 {
+			lu.Atlas.DrawBackIcon(screen, n.IconGrade, float64(x)+float64(w)/2, float64(y)+float64(h)/2)
+		}
 		ix, iy := float64(x), float64(y)
 		anc := 20
 		if n.IconAnchor == 3 {
@@ -890,6 +895,9 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 		if n.Type == assets.WidgetGTextArea {
 			fb.DrawRichWrapped(screen, n.Text, float64(x+6), float64(y+6), float64(max(24, w-12)), fs, fg)
 		} else {
+			if cOverride, ok := extractLeadingColorTag(n.Text); ok {
+				fg = cOverride
+			}
 			cleanText := stripWorldColorTags(n.Text)
 			ty := float64(y + (h-fs)/2 - 1)
 			if n.TextAnchor == 3 || n.TextAnchor == 17 || n.TextAnchor == 1 || (n.TextAnchor&1) != 0 {
@@ -960,6 +968,38 @@ func (lu *LiveUI) CenterOnScreen() {
 		lu.Root.VmData[3] = int32((lu.ScreenH - h) / 2)
 	}
 	lu.Layout()
+}
+
+func extractLeadingColorTag(s string) (color.RGBA, bool) {
+	if len(s) >= 8 && s[0] == '/' && s[1] == 'c' {
+		if c, ok := parseHexRGB(s[2:8]); ok {
+			return c, true
+		}
+	}
+	return color.RGBA{}, false
+}
+
+func parseHexRGB(h string) (color.RGBA, bool) {
+	if len(h) != 6 {
+		return color.RGBA{}, false
+	}
+	var v uint32
+	for i := 0; i < 6; i++ {
+		ch := h[i]
+		var d uint32
+		switch {
+		case ch >= '0' && ch <= '9':
+			d = uint32(ch - '0')
+		case ch >= 'a' && ch <= 'f':
+			d = uint32(ch - 'a' + 10)
+		case ch >= 'A' && ch <= 'F':
+			d = uint32(ch - 'A' + 10)
+		default:
+			return color.RGBA{}, false
+		}
+		v = (v << 4) | d
+	}
+	return color.RGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 255}, true
 }
 
 func stripWorldColorTags(s string) string {

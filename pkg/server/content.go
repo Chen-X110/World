@@ -123,6 +123,8 @@ type ContentDB struct {
 	DailyTasks []DailyTaskDef
 	Titles     []TitleDef
 	WorldMaps  []WorldMapRegion
+	Items      map[int]*ItemDef
+	Shops      map[int]*ShopDef
 	TotalNPCs  int
 }
 
@@ -133,6 +135,8 @@ func LoadContentDB(assetsDir string) *ContentDB {
 		AIRoster: make(map[int]AIRosterEntry, 2048),
 		AISpawns: make(map[int][]AISpawnSpec, 192),
 		ExpCurve: make(map[int]ExpLevelSpec, 100),
+		Items:    make(map[int]*ItemDef, 3000),
+		Shops:    make(map[int]*ShopDef, 32),
 	}
 	base := filepath.Join(assetsDir, filepath.FromSlash(bundleRel))
 
@@ -249,6 +253,9 @@ func LoadContentDB(assetsDir string) *ContentDB {
 
 	// 7. base/worldMaps.json (official 14 world map continent regions & sub-maps)
 	db.loadWorldMaps(filepath.Join(base, "base", "worldMaps.json"))
+
+	// 8. reference305/items.json (2,522 real items) + official bundle shops
+	db.loadItemsAndShops(base)
 
 	return db
 }
