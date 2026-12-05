@@ -124,6 +124,18 @@ func cloneCharacter(c *Character) *Character {
 		cp.Storage = make([]BagItem, len(c.Storage))
 		copy(cp.Storage, c.Storage)
 	}
+	if len(c.StoragePages) > 0 {
+		cp.StoragePages = make(map[int][]BagItem, len(c.StoragePages))
+		for k, v := range c.StoragePages {
+			s := make([]BagItem, len(v))
+			copy(s, v)
+			cp.StoragePages[k] = s
+		}
+	}
+	if len(c.StallItems) > 0 {
+		cp.StallItems = make([]BagItem, len(c.StallItems))
+		copy(cp.StallItems, c.StallItems)
+	}
 	if len(c.Equipped) > 0 {
 		cp.Equipped = make(map[int]BagItem, len(c.Equipped))
 		for k, v := range c.Equipped {
@@ -182,6 +194,26 @@ func recalcCharacterStats(c *Character, db *ContentDB) {
 	defMag := 10 + c.Int*2 + c.Level*2
 
 	for _, eq := range c.Equipped {
+		applyPower := func(pID, pVal int) {
+			switch pID {
+			case 11: // POWER_HPMAX
+				bonusHP += pVal
+			case 13: // POWER_MPMAX
+				bonusMP += pVal
+			case 58, 59, 60: // POWER_ATK_STR / AGI / MAGIC
+				atkMin += pVal
+				atkMax += pVal
+			case 61: // POWER_DEF_STR
+				defStr += pVal
+			case 62: // POWER_DEF_AGI
+				defAgi += pVal
+			case 63: // POWER_DEF_MAGIC
+				defMag += pVal
+			}
+		}
+		if eq.EnchantPower > 0 && eq.EnchantValue != 0 {
+			applyPower(eq.EnchantPower, eq.EnchantValue)
+		}
 		if db != nil {
 			if def := db.GetItemDef(eq.ID); def != nil {
 				atkMin += def.AtkMin
@@ -190,21 +222,11 @@ func recalcCharacterStats(c *Character, db *ContentDB) {
 				defAgi += def.DefAgi
 				defMag += def.DefMag
 				for _, pv := range [][2]int{{def.Power1, def.PowerValue1}, {def.Power2, def.PowerValue2}, {def.Power3, def.PowerValue3}} {
-					switch pv[0] {
-					case 11: // POWER_HPMAX
-						bonusHP += pv[1]
-					case 13: // POWER_MPMAX
-						bonusMP += pv[1]
-					case 58, 59, 60: // POWER_ATK_STR / AGI / MAGIC
-						atkMin += pv[1]
-						atkMax += pv[1]
-					case 61: // POWER_DEF_STR
-						defStr += pv[1]
-					case 62: // POWER_DEF_AGI
-						defAgi += pv[1]
-					case 63: // POWER_DEF_MAGIC
-						defMag += pv[1]
-					}
+					applyPower(pv[0], pv[1])
+				}
+				if eq.Binded || def.AutoBinding != 0 {
+					applyPower(def.BindPower1, def.BindPowerVal1)
+					applyPower(def.BindPower2, def.BindPowerVal2)
 				}
 			}
 		}

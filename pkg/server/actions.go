@@ -71,7 +71,15 @@ func buildStarterInventory(db *ContentDB) []BagItem {
 	if db != nil && len(db.Items) > 0 {
 		for _, sp := range realIDs {
 			if def := db.GetItemDef(sp.id); def != nil {
-				out = append(out, BagItemFromDef(def, sp.count))
+				bi := BagItemFromDef(def, sp.count)
+				if sp.id == 2056 {
+					bi.Star = 5
+					bi.GemCount = 3
+				} else if sp.id == 747 || sp.id == 20711 {
+					bi.Star = 3
+					bi.GemCount = 1
+				}
+				out = append(out, bi)
 			}
 		}
 	}
@@ -178,16 +186,28 @@ func ensureCharExtra(c *Character, db *ContentDB) {
 			addItemLocked(c, realIt)
 		}
 	}
-	if len(c.Storage) == 0 && db != nil && len(db.Items) > 0 {
-		c.Storage = buildStarterStorage(db)
+	if c.StoragePages == nil {
+		c.StoragePages = make(map[int][]BagItem, 9)
+	}
+	if len(c.Storage) > 0 && len(c.StoragePages[1]) == 0 {
+		c.StoragePages[1] = c.Storage
+	}
+	if len(c.StoragePages[1]) == 0 && db != nil && len(db.Items) > 0 {
+		c.StoragePages[1] = buildStarterStorage(db)
+		c.Storage = c.StoragePages[1]
 	}
 	for slot, eq := range c.Equipped {
 		enrichBagItem(&eq, db)
+		eq.Binded = true
 		c.Equipped[slot] = eq
 	}
-	for i := range c.Storage {
-		enrichBagItem(&c.Storage[i], db)
+	for p, list := range c.StoragePages {
+		for i := range list {
+			enrichBagItem(&list[i], db)
+		}
+		c.StoragePages[p] = list
 	}
+	c.Storage = c.StoragePages[1]
 }
 
 // AllocateAttr spends 1 AttrPt into str/con/int/agi and updates HP/MP.
@@ -391,6 +411,7 @@ func (ws *WorldServer) equipBagItemLocked(c *Character, idx int) bool {
 		prev.Count = 1
 		c.Inventory = append(c.Inventory, prev)
 	}
+	toEquip.Binded = true
 	c.Equipped[targetSlot] = toEquip
 	recalcCharacterStats(c, ws.content)
 	ws.persistSaveLocked()
@@ -449,64 +470,266 @@ func (ws *WorldServer) DecomposeBagItem(idx int) bool {
 	return true
 }
 
-// StoreBagItem moves an item from bag into 移动仓库 (Storage).
+// DecomposeBagItems dismantles a batch of bag indices (2.ui + 67.ui 分解 queue).
+func (ws *WorldServer) DecomposeBagItems(indices []int) (int, int64) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || len(indices) == 0 {
+		return 0, 0
+	}
+	ensureCharExtra(c, ws.content)
+	// Deduplicate and sort descending so slice removal stays accurate
+	uniq := make([]int, 0, len(indices))
+	seen := make(map[int]bool, len(indices))
+	for _, idx := range indices {
+		if idx >= 0 && idx < len(c.Inventory) && !seen[idx] {
+			seen[idx] = true
+			uniq = append(uniq, idx)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(uniq)))
+
+	count := 0
+	var totalCoins int64
+	scrolls := 0
+	for _, idx := range uniq {
+		it := c.Inventory[idx]
+		if it.Kind != "equip" && !IsEquippableType(it.Type) {
+			continue
+		}
+		gain := int64(max(200, (it.Grade+1)*450+it.Price/4))
+		totalCoins += gain
+		if it.Grade >= 2 {
+			scrolls++
+		}
+		c.Inventory[idx].Count--
+		if c.Inventory[idx].Count <= 0 {
+			c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+		}
+		count++
+	}
+	if count == 0 {
+		ws.setNoticeLocked("请选择可分解的装备")
+		return 0, 0
+	}
+	c.Coins += totalCoins
+	if scrolls > 0 {
+		if def := ws.content.GetItemDef(40021); def != nil {
+			addItemLocked(c, BagItemFromDef(def, scrolls))
+		}
+		ws.setNoticeLocked(fmt.Sprintf("批量分解 %d 件装备：铜币 +%d，装备强化卷 +%d", count, totalCoins, scrolls))
+	} else {
+		ws.setNoticeLocked(fmt.Sprintf("批量分解 %d 件装备：铜币 +%d", count, totalCoins))
+	}
+	ws.persistSaveLocked()
+	return count, totalCoins
+}
+
+// EnchantBagItems applies real permanent enchant stats to queued bag equipment (2.ui + 67.ui 附魔).
+func (ws *WorldServer) EnchantBagItems(indices []int) int {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || len(indices) == 0 {
+		return 0
+	}
+	ensureCharExtra(c, ws.content)
+	enchPool := [][2]int{
+		{58, 28}, // 劈砍攻击 +28
+		{59, 28}, // 穿刺攻击 +28
+		{60, 32}, // 魔法攻击 +32
+		{61, 45}, // 劈砍防御 +45
+		{63, 45}, // 魔法防御 +45
+		{11, 180}, // 生命上限 +180
+		{53, 18}, // 出手速度 +18
+		{57, 15}, // 致命一击 +15
+	}
+	done := 0
+	var lastDesc string
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(c.Inventory) {
+			continue
+		}
+		it := &c.Inventory[idx]
+		if it.Kind != "equip" && !IsEquippableType(it.Type) {
+			continue
+		}
+		if c.Coins < 1000 {
+			ws.setNoticeLocked("铜币不足 (每件附魔需要 1000 铜币)")
+			break
+		}
+		c.Coins -= 1000
+		pick := enchPool[ws.rng.Intn(len(enchPool))]
+		it.EnchantPower = pick[0]
+		it.EnchantValue = pick[1] + it.Grade*8
+		it.Star = min(10, it.Star+1)
+		lastDesc = fmt.Sprintf("[%s] 附魔成功：%s", it.Name, formatPowerLine(it.EnchantPower, it.EnchantValue))
+		done++
+	}
+	if done > 0 {
+		ws.persistSaveLocked()
+		if done == 1 {
+			ws.setNoticeLocked(lastDesc)
+		} else {
+			ws.setNoticeLocked(fmt.Sprintf("已成功附魔 %d 件装备！(消耗 %d 铜币)", done, done*1000))
+		}
+	}
+	return done
+}
+
+// StartStall opens the player's official stall (ShopItem.doPlayerShopStartMsg, common/9.png sign on map).
+func (ws *WorldServer) StartStall(shopName string, shopType int, bagIndices []int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil {
+		return false
+	}
+	if len(bagIndices) == 0 {
+		ws.setNoticeLocked("请先点击下方背包物品上架到摆摊货架")
+		return false
+	}
+	if shopName == "" {
+		if shopType == 1 {
+			shopName = c.Name + "的附魔摊"
+		} else {
+			shopName = c.Name + "的杂货摊"
+		}
+	}
+	stall := make([]BagItem, 0, len(bagIndices))
+	for _, idx := range bagIndices {
+		if idx >= 0 && idx < len(c.Inventory) {
+			it := c.Inventory[idx]
+			if it.StallPrice <= 0 {
+				it.StallPrice = max(500, it.Price)
+			}
+			stall = append(stall, it)
+		}
+	}
+	if len(stall) == 0 {
+		return false
+	}
+	c.ShopMode = true
+	c.ShopName = shopName
+	c.ShopType = shopType
+	c.StallItems = stall
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("摆摊成功：【%s】已上架 %d 件商品", shopName, len(stall)))
+	return true
+}
+
+// StopStall closes the player's active stall.
+func (ws *WorldServer) StopStall() {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil {
+		return
+	}
+	c.ShopMode = false
+	c.ShopName = ""
+	c.StallItems = nil
+	ws.persistSaveLocked()
+	ws.setNoticeLocked("已收摊")
+}
+
+// StoreBagItem moves an item from bag into 移动仓库 page 1.
 func (ws *WorldServer) StoreBagItem(idx int) bool {
+	return ws.StoreBagItemToPage(idx, 1)
+}
+
+// StoreBagItemToPage moves an item from bag into 移动仓库 page (1..9, MoveWarehouse.java).
+func (ws *WorldServer) StoreBagItemToPage(idx, page int) bool {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	c := ws.activeChar
 	if c == nil || idx < 0 || idx >= len(c.Inventory) {
 		return false
 	}
+	if page < 1 || page > 9 {
+		page = 1
+	}
+	ensureCharExtra(c, ws.content)
 	it := c.Inventory[idx]
 	c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
-	// Stack in storage if non-equip and matching ID
+	list := c.StoragePages[page]
 	merged := false
 	if it.Kind != "equip" && !IsEquippableType(it.Type) {
-		for i := range c.Storage {
-			if c.Storage[i].ID == it.ID && c.Storage[i].Name == it.Name {
-				c.Storage[i].Count += it.Count
+		for i := range list {
+			if list[i].ID == it.ID && list[i].Name == it.Name {
+				list[i].Count += it.Count
 				merged = true
 				break
 			}
 		}
 	}
 	if !merged {
-		c.Storage = append(c.Storage, it)
+		list = append(list, it)
 	}
+	c.StoragePages[page] = list
+	c.Storage = c.StoragePages[1]
 	ws.persistSaveLocked()
-	ws.setNoticeLocked(fmt.Sprintf("已将 [%s] 存入移动仓库", it.Name))
+	ws.setNoticeLocked(fmt.Sprintf("已将 [%s] 存入移动仓库%d", it.Name, page))
 	return true
 }
 
-// TakeStorageItem moves an item from 移动仓库 (Storage) back to bag.
+// TakeStorageItem moves an item from 移动仓库 page 1 back to bag.
 func (ws *WorldServer) TakeStorageItem(idx int) bool {
+	return ws.TakeStorageItemFromPage(1, idx)
+}
+
+// TakeStorageItemFromPage moves an item from 移动仓库 page (1..9) back to bag.
+func (ws *WorldServer) TakeStorageItemFromPage(page, idx int) bool {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	c := ws.activeChar
-	if c == nil || idx < 0 || idx >= len(c.Storage) {
+	if c == nil {
 		return false
 	}
-	it := c.Storage[idx]
-	c.Storage = append(c.Storage[:idx], c.Storage[idx+1:]...)
+	if page < 1 || page > 9 {
+		page = 1
+	}
+	ensureCharExtra(c, ws.content)
+	list := c.StoragePages[page]
+	if idx < 0 || idx >= len(list) {
+		return false
+	}
+	it := list[idx]
+	list = append(list[:idx], list[idx+1:]...)
+	c.StoragePages[page] = list
+	c.Storage = c.StoragePages[1]
 	if it.Kind == "equip" || IsEquippableType(it.Type) {
 		c.Inventory = append(c.Inventory, it)
 	} else {
 		addItemLocked(c, it)
 	}
 	ws.persistSaveLocked()
-	ws.setNoticeLocked(fmt.Sprintf("已从移动仓库取出 [%s]", it.Name))
+	ws.setNoticeLocked(fmt.Sprintf("已从移动仓库%d取出 [%s]", page, it.Name))
 	return true
 }
 
-// SellBagItem sells an item from bag at an NPC shop for coins.
+// SellBagItem sells an entire stack from bag at an NPC shop for coins.
 func (ws *WorldServer) SellBagItem(idx int) bool {
+	return ws.SellBagItemQty(idx, 0) // 0 = sell all
+}
+
+// SellBagItemQty sells qty items (or all if qty<=0 or >=count) from bag for coins.
+func (ws *WorldServer) SellBagItemQty(idx, qty int) bool {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	c := ws.activeChar
 	if c == nil || idx < 0 || idx >= len(c.Inventory) {
 		return false
 	}
-	it := c.Inventory[idx]
+	it := &c.Inventory[idx]
+	sellCnt := it.Count
+	if qty > 0 && qty < sellCnt {
+		sellCnt = qty
+	}
+	if sellCnt <= 0 {
+		sellCnt = 1
+	}
 	unit := it.Price
 	if unit <= 0 {
 		if def := ws.content.GetItemDef(it.ID); def != nil && def.Price > 0 {
@@ -515,11 +738,15 @@ func (ws *WorldServer) SellBagItem(idx int) bool {
 			unit = 50
 		}
 	}
-	gain := int64(max(10, unit/2)) * int64(max(1, it.Count))
+	gain := int64(max(10, unit/2)) * int64(sellCnt)
+	name := it.Name
 	c.Coins += gain
-	c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+	it.Count -= sellCnt
+	if it.Count <= 0 {
+		c.Inventory = append(c.Inventory[:idx], c.Inventory[idx+1:]...)
+	}
 	ws.persistSaveLocked()
-	ws.setNoticeLocked(fmt.Sprintf("出售 [%s] 获得 %d 铜币", it.Name, gain))
+	ws.setNoticeLocked(fmt.Sprintf("出售 [%s] x%d 获得 %d 铜币", name, sellCnt, gain))
 	return true
 }
 

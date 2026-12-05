@@ -17,16 +17,22 @@ var RacePresets = []RacePreset{
 }
 
 type BagItem struct {
-	ID        int    `json:"id"`
-	Name      string `json:"name"`
-	Count     int    `json:"count"`
-	IconIdx   int    `json:"iconIdx,omitempty"`   // common/1.png frame index (0..94)
-	Type      int    `json:"type,omitempty"`      // official Item.type (0..39)
-	Grade     int    `json:"grade,omitempty"`     // official Item.grade (0..5)
-	EquipIcon int    `json:"equipIcon,omitempty"` // official GameSprite fragment ID
-	Price     int    `json:"price,omitempty"`     // official sell price in coins
-	Kind      string `json:"kind,omitempty"`      // consumable / equip / material
-	Desc      string `json:"desc,omitempty"`
+	ID           int    `json:"id"`
+	Name         string `json:"name"`
+	Count        int    `json:"count"`
+	IconIdx      int    `json:"iconIdx,omitempty"`      // common/1.png frame index (0..79)
+	Type         int    `json:"type,omitempty"`         // official Item.type (0..39)
+	Grade        int    `json:"grade,omitempty"`        // official Item.grade (0..5)
+	EquipIcon    int    `json:"equipIcon,omitempty"`    // official GameSprite fragment ID
+	Price        int    `json:"price,omitempty"`        // official sell price in coins
+	Binded       bool   `json:"binded,omitempty"`       // true once equipped/auto-bound
+	Star         int    `json:"star,omitempty"`         // enhancement star level
+	GemCount     int    `json:"gemCount,omitempty"`     // inlaid gem count
+	EnchantPower int    `json:"enchantPower,omitempty"` // official Define.POWER_* enchant stat
+	EnchantValue int    `json:"enchantValue,omitempty"` // enchant bonus value
+	StallPrice   int    `json:"stallPrice,omitempty"`   // player stall asking price in coins
+	Kind         string `json:"kind,omitempty"`         // consumable / equip / material
+	Desc         string `json:"desc,omitempty"`
 }
 
 type ChatMessage struct {
@@ -68,10 +74,15 @@ type Character struct {
 	GX              int             `json:"gx"`
 	GY              int             `json:"gy"`
 	Dir             int             `json:"dir"` // 0=right, 1=left, 2=down, 3=up
-	Inventory       []BagItem       `json:"inventory"`
-	Equipped        map[int]BagItem `json:"equipped,omitempty"` // slotPos 0..17 -> real equipped BagItem
-	Storage         []BagItem       `json:"storage,omitempty"`  // 移动仓库 items
-	ActiveTitle     string          `json:"activeTitle,omitempty"`
+	Inventory       []BagItem         `json:"inventory"`
+	Equipped        map[int]BagItem   `json:"equipped,omitempty"`     // slotPos 0..17 -> real equipped BagItem
+	Storage         []BagItem         `json:"storage,omitempty"`      // legacy page 1 storage (migrated to StoragePages[1])
+	StoragePages    map[int][]BagItem `json:"storagePages,omitempty"` // 移动仓库 1..9 (MoveWarehouse.java)
+	ShopMode        bool              `json:"shopMode,omitempty"`     // true when player stall is open
+	ShopName        string            `json:"shopName,omitempty"`     // player stall title
+	ShopType        int               `json:"shopType,omitempty"`     // 0=普通摆摊, 1=附魔摆摊
+	StallItems      []BagItem         `json:"stallItems,omitempty"`   // items listed on player's active stall
+	ActiveTitle     string            `json:"activeTitle,omitempty"`
 	PetName         string          `json:"petName,omitempty"`
 	PetSprID        int             `json:"petSprId,omitempty"`
 	PetActive       bool            `json:"petActive,omitempty"`

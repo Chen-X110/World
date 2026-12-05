@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 
@@ -48,15 +49,20 @@ type UINode struct {
 	BgAnchor      int
 
 	// GIcon / GGameIcon
-	IconImgID   int
-	IconFrame   int
-	IconGrade   int // -1 = none, 0..5 = official common/ic<grade>.png rarity backdrop
-	IconTrans   uint8
-	IconAnchor  int
-	NumSetID    int
-	NumText     string
-	Sprite      *SpritePlayer
-	SpriteOffY  int
+	IconImgID    int
+	IconFrame    int
+	IconGrade    int   // -1 = none, 0..5 = official common/ic<grade>.png rarity backdrop
+	IconSetColor int32 // >0 = official GIcon.COLOR_ITEM_SET 1px inner border
+	IconStar     int   // >0 = star badge count (common/28.png frame 1) shown in 查询 mode
+	IconGem      int   // >0 = gem badge count (common/28.png frame 0) shown in 查询 mode
+	IconMask     bool  // true = official translucent dark mask (GIcon.hasMask)
+	FocusOffY    int   // Y shift when Focused (e.g. +3 on 2.ui/42.ui top tabs)
+	IconTrans    uint8
+	IconAnchor   int
+	NumSetID     int
+	NumText      string
+	Sprite       *SpritePlayer
+	SpriteOffY   int
 
 	// GGameBar
 	BarBg    int32
@@ -762,6 +768,9 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 		return
 	}
 	x, y := n.AbsX, n.AbsY
+	if n.Focused && n.FocusOffY != 0 {
+		y += n.FocusOffY
+	}
 	w, h := int(n.VmData[4]), int(n.VmData[5])
 
 	// Pick normal vs focus styling tables (official WorldOL red/gold focus switching!)
@@ -844,6 +853,34 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 			iy += float64(h-32) / 2
 		}
 		lu.Atlas.DrawFrame(screen, n.IconImgID, n.IconFrame, ix, iy, assets.TranslateTransform(int8(n.IconTrans)), anc)
+		// Official GIcon.drawSet (GIcon.java:35-45): 1px colored set border when 2+ set pieces equipped
+		if n.IconSetColor > 0 && w > 8 && h > 8 {
+			if sc, ok := javaColorToRGBA(n.IconSetColor); ok {
+				vector.StrokeRect(screen, float32(x+3), float32(y+3), float32(w-7), float32(h-7), 1, sc, false)
+			}
+		}
+	}
+
+	// 4b. Official GIcon star/gem badges in 查询 mode (GIcon.java:184-199: common/28.png starSet + 1002 digits)
+	if (n.IconStar > 0 || n.IconGem > 0) && w > 12 && h > 12 {
+		sx := float64(x + w - 12)
+		sy := float64(y + h - 13)
+		gemShift := 0.0
+		if n.IconStar > 0 {
+			lu.Atlas.DrawFrame(screen, 28, 1, sx, sy, assets.TransNone, 3)
+			lu.Atlas.DrawPixelDigits(screen, 1002, fmt.Sprintf("%d", n.IconStar), sx+2, sy)
+			gemShift = 16
+		}
+		if n.IconGem > 0 {
+			gx := sx - gemShift
+			lu.Atlas.DrawFrame(screen, 28, 0, gx, sy, assets.TransNone, 3)
+			lu.Atlas.DrawPixelDigits(screen, 1002, fmt.Sprintf("%d", n.IconGem), gx+2, sy)
+		}
+	}
+
+	// 4c. Official GIcon dark mask (GIcon.java:200-208: item queued in stall/decompose/enchant or sold-out)
+	if n.IconMask && w > 0 && h > 0 {
+		vector.DrawFilledRect(screen, float32(x+1), float32(y+1), float32(max(1, w-2)), float32(max(1, h-2)), color.RGBA{0, 0, 0, 145}, false)
 	}
 
 	// 5. GGameIcon live animated SpritePlayer (player / pet / monster!)

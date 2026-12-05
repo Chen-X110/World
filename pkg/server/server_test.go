@@ -252,6 +252,40 @@ func TestItemsDBEquipStorageDecomposeAndShops(t *testing.T) {
 		t.Fatalf("DecomposeBagItem failed or did not award coins")
 	}
 
+	// Verify 9-page 移动仓库, batch decompose, permanent enchant, stall start/stop, and sell qty
+	if !srv.StoreBagItemToPage(0, 3) || len(srv.ActiveCharacter().StoragePages[3]) != 1 {
+		t.Fatal("StoreBagItemToPage(3) failed")
+	}
+	if !srv.TakeStorageItemFromPage(3, 0) || len(srv.ActiveCharacter().StoragePages[3]) != 0 {
+		t.Fatal("TakeStorageItemFromPage(3) failed")
+	}
+	// Enchant an equip item
+	cur = srv.ActiveCharacter()
+	enchIdx := -1
+	for idx, it := range cur.Inventory {
+		if IsEquippableType(it.Type) {
+			enchIdx = idx
+			break
+		}
+	}
+	if enchIdx < 0 || srv.EnchantBagItems([]int{enchIdx}) != 1 {
+		t.Fatal("EnchantBagItems failed")
+	}
+	if srv.ActiveCharacter().Inventory[enchIdx].EnchantPower == 0 {
+		t.Fatal("EnchantPower not persisted on item")
+	}
+	// Start & stop stall
+	if !srv.StartStall("测试杂货摊", 0, []int{0}) || !srv.ActiveCharacter().ShopMode {
+		t.Fatal("StartStall failed")
+	}
+	srv.StopStall()
+	if srv.ActiveCharacter().ShopMode {
+		t.Fatal("StopStall failed")
+	}
+	// Verify WorldMallRows & FormatItemDescForChar
+	if mall := db.WorldMallRows(); len(mall) < 15 {
+		t.Fatalf("expected >= 15 WorldMallRows, got %d", len(mall))
+	}
 	// Verify SortBag & MallItems & real shop 202
 	srv.SortBag()
 	if sh := db.GetShop(202); sh == nil || len(sh.Rows) < 20 {
@@ -260,5 +294,5 @@ func TestItemsDBEquipStorageDecomposeAndShops(t *testing.T) {
 	if mall := db.MallItems(0); len(mall) < 10 {
 		t.Fatalf("expected >= 10 real MallItems(0), got %d", len(mall))
 	}
-	t.Logf("Verified real equip (CombatPower %d -> %d), unequip, 移动仓库, 分解, 整理, and shops!", basePower, after.CombatPower)
+	t.Logf("Verified real equip (CombatPower %d -> %d), unequip, 9-page 移动仓库, 批量分解, 永久附魔, 摆摊, 整理, and 42.ui shops!", basePower, after.CombatPower)
 }

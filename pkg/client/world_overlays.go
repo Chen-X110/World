@@ -255,23 +255,102 @@ func (w *WorldScene) buildWorldMapSubList(reg server.WorldMapRegion) {
 	w.subUI = lu
 }
 
+// Official GIcon.COLOR_ITEM_SET 7-color table (GIcon.java:12)
+var officialItemSetColors = []int32{7660543, 16759296, 8257324, 12803839, 16731469, 16772656, 2980768}
+
+func (w *WorldScene) activeBagQueue() *[]int {
+	switch w.bagTopTab {
+	case 1:
+		return &w.bagStallQueue
+	case 2:
+		return &w.bagDecomposeQueue
+	case 3:
+		return &w.bagEnchantQueue
+	default:
+		return nil
+	}
+}
+
+func sanitizeQueue(q *[]int, maxLen int) {
+	if q == nil {
+		return
+	}
+	out := (*q)[:0]
+	seen := make(map[int]bool, len(*q))
+	for _, idx := range *q {
+		if idx >= 0 && idx < maxLen && !seen[idx] {
+			seen[idx] = true
+			out = append(out, idx)
+		}
+	}
+	*q = out
+}
+
+func queueContains(q []int, idx int) bool {
+	for _, v := range q {
+		if v == idx {
+			return true
+		}
+	}
+	return false
+}
+
+func toggleQueueIndex(q *[]int, idx int) bool {
+	if q == nil {
+		return false
+	}
+	for i, v := range *q {
+		if v == idx {
+			*q = append((*q)[:i], (*q)[i+1:]...)
+			return false
+		}
+	}
+	if len(*q) >= 27 {
+		return false
+	}
+	*q = append(*q, idx)
+	return true
+}
+
+func (w *WorldScene) equippedCompareForItem(ch *server.Character, it server.BagItem) (*server.BagItem, *server.ItemDef) {
+	if ch == nil || ch.Equipped == nil || !server.IsEquippableType(it.Type) {
+		return nil, nil
+	}
+	slots := server.EquipSlotsForType(it.Type)
+	for _, s := range slots {
+		if eq, ok := ch.Equipped[s]; ok {
+			cp := eq
+			return &cp, w.srv.Content().GetItemDef(cp.ID)
+		}
+	}
+	return nil, nil
+}
+
 // =========================================================================
-// 2. OFFICIAL BAG + EQUIPMENT SCREEN (2.ui + 67.ui — 1:1 with base.apk.1.1!)
+// 2. OFFICIAL BAG + EQUIPMENT SCREEN (2.ui + 67.ui — 1:1 with UIHandler.java:12103-12360!)
 // =========================================================================
 func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 	w.rebuildPlayerPaperDoll(ch)
+	sanitizeQueue(&w.bagStallQueue, len(ch.Inventory))
+	sanitizeQueue(&w.bagDecomposeQueue, len(ch.Inventory))
+	sanitizeQueue(&w.bagEnchantQueue, len(ch.Inventory))
+	if w.bagStoragePage < 1 || w.bagStoragePage > 9 {
+		w.bagStoragePage = 1
+	}
+
 	lu := w.loadOfficialUI(2, false)
 	if lu == nil {
 		return
 	}
-	// Hide alternate stall/enchant panel (ev=42) when showing equipment arc (ev=30)
+	// Hide alternate panel (ev=42) when showing equipment arc (ev=30)
 	if p42 := lu.Find(42); p42 != nil {
 		p42.Visible = false
 	}
-	// Top tabs: 装备(0) / 摆摊(1) / 分解(2) / 附魔(3) (ev=240)
+	// Top tabs: 装备(0) / 摆摊(1) / 分解(2) / 附魔(3) (ev=240) with official +3px focus sink (UIHandler.java:12136)
 	if topTabs := lu.Find(240); topTabs != nil {
 		for i, c := range topTabs.Children {
 			c.Focused = (i == w.bagTopTab)
+			c.FocusOffY = 3
 			c.Tag = "bag_top_tab"
 			c.TagIdx = i
 			c.Clickable = true
@@ -286,22 +365,22 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 			c.Clickable = true
 		}
 	}
-	// 移动仓库 button (ev=11371 / 11372 — MoveWarehouse.java)
+	// 移动仓库 dropdown button (ev=11371 / 11372 — MoveWarehouse.java:38: 移动仓库1..9!)
 	for _, evID := range []int32{11371, 11372} {
 		if mw := lu.Find(evID); mw != nil {
-			mw.Tag = "bag_toggle_storage"
+			mw.Tag = "bag_storage_menu"
 			mw.Clickable = true
 			mw.Focused = w.bagInStorage
 			if evID == 11372 {
 				if w.bagInStorage {
-					mw.Text = "移动仓库[开]"
+					mw.Text = fmt.Sprintf("移动仓库%d", w.bagStoragePage)
 				} else {
 					mw.Text = "移动仓库"
 				}
 			}
 		}
 	}
-	// 查询 button (ev=11316 — EVENT_ALL_MENU_SHOW_STAR)
+	// 查询 button (ev=11316 — EVENT_ALL_MENU_SHOW_STAR: toggles star/gem badges on icons!)
 	if qBtn := lu.Find(11316); qBtn != nil {
 		qBtn.Tag = "bag_toggle_inspect"
 		qBtn.Clickable = true
@@ -312,6 +391,22 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 		}
 	}
 
+	// Compute active item-set highlight colors (UIHandler.java:12289-12300)
+	setCounts := make(map[int]int)
+	for _, eq := range ch.Equipped {
+		if def := w.srv.Content().GetItemDef(eq.ID); def != nil && def.ItemSet > 0 {
+			setCounts[def.ItemSet]++
+		}
+	}
+	setColorMap := make(map[int]int32)
+	colorIdx := 0
+	for setID, cnt := range setCounts {
+		if cnt >= 2 {
+			setColorMap[setID] = officialItemSetColors[colorIdx%len(officialItemSetColors)]
+			colorIdx++
+		}
+	}
+
 	// Upper panel: ev=30 (装备 paper-doll + 18 slots) vs official 67.ui ev=39 (摆摊/分解/附魔)
 	eqWin := lu.Find(30)
 	if w.bagTopTab == 0 {
@@ -319,7 +414,11 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 			eqWin.Visible = true
 			if gi := lu.Find(33); gi != nil {
 				gi.Sprite = w.playerSpr
-				gi.SpriteOffY = -48
+				if _, mounted := ch.Equipped[15]; mounted {
+					gi.SpriteOffY = -58 // lift mounted paper-doll cleanly above 手/鞋/裤 slots
+				} else {
+					gi.SpriteOffY = -48
+				}
 			}
 			for _, c := range eqWin.Children {
 				if c.Type == assets.WidgetGIcon {
@@ -334,6 +433,13 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 							c.IconFrame = server.DefaultIconForItem(eq)
 						}
 						c.IconGrade = eq.Grade
+						if def := w.srv.Content().GetItemDef(eq.ID); def != nil && def.ItemSet > 0 {
+							c.IconSetColor = setColorMap[def.ItemSet]
+						}
+						if w.bagInspect {
+							c.IconStar = eq.Star
+							c.IconGem = eq.GemCount
+						}
 					} else {
 						c.IconImgID = 1
 						c.IconFrame = -1
@@ -346,7 +452,7 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 		if eqWin != nil {
 			eqWin.Visible = false
 		}
-		// Load official 67.ui upper panel (ev=39) matching UIHandler.java:12119!
+		// Load official 67.ui upper panel (ev=39) matching UIHandler.java:12119-12253!
 		if aux, err := renderer.NewLiveUI(w.res, w.atlas, 67, LogicalWidth, 480); err == nil {
 			if p39 := aux.Find(39); p39 != nil {
 				p39.NoLayout = true
@@ -358,41 +464,71 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 				if p39.VmData[5] <= 0 {
 					p39.VmData[5] = 196
 				}
-				// Hide 普通摆摊 dropdown (EVENT_ALL_ENCHANT_SELL = 11356) unless on 摆摊 tab (UIHandler.java:12239)
+				// Official 普通摆摊 / 附魔摆摊 dropdown (EVENT_ALL_ENCHANT_SELL = 11356/11357, UIHandler.java:12237)
 				if pSell := renderer.FindNodeByEvent(p39, 11356); pSell != nil {
 					pSell.Visible = (w.bagTopTab == 1)
+					pSell.Tag = "bag_stall_type"
+					pSell.Clickable = true
+					if lbl := renderer.FindNodeByEvent(pSell, 11357); lbl != nil {
+						if w.bagShopType == 1 {
+							lbl.Text = "附魔摆摊"
+						} else {
+							lbl.Text = "普通摆摊"
+						}
+						lbl.Tag = "bag_stall_type"
+						lbl.Clickable = true
+					}
 				}
 				if btn43 := renderer.FindNodeByEvent(p39, 43); btn43 != nil {
 					switch w.bagTopTab {
 					case 1:
-						btn43.Text = "开始摆摊"
+						if ch.ShopMode {
+							btn43.Text = "收摊"
+						} else {
+							btn43.Text = "开始摆摊"
+						}
 					case 2:
-						btn43.Text = "分解选中"
+						btn43.Text = "分解"
 					case 3:
-						btn43.Text = "装备附魔"
+						btn43.Text = "附魔"
 					}
 					btn43.Tag = "bag_aux_action"
 					btn43.TagIdx = w.bagTopTab
 					btn43.Clickable = true
 				}
+				// Populate 67.ui upper queue slots (ev=41) strictly from active queue (UIHandler.java:12167-12187)!
 				if slotWin := renderer.FindNodeByEvent(p39, 41); slotWin != nil {
-					// Populate equip items preview inside 67.ui slots for quick decompose/stall/enchant
-					eqIdx := 0
-					for idx, it := range ch.Inventory {
-						if eqIdx >= len(slotWin.Children) {
-							break
+					qPtr := w.activeBagQueue()
+					var q []int
+					if qPtr != nil {
+						q = *qPtr
+					}
+					for i, sl := range slotWin.Children {
+						if i < len(q) && q[i] < len(ch.Inventory) {
+							it := ch.Inventory[q[i]]
+							sl.IconImgID = 1
+							sl.IconFrame = it.IconIdx
+							sl.IconGrade = it.Grade
+							if it.Count > 1 {
+								sl.NumText = fmt.Sprintf("%d", it.Count)
+							} else {
+								sl.NumText = ""
+							}
+							if w.bagInspect {
+								sl.IconStar = it.Star
+								sl.IconGem = it.GemCount
+							}
+							sl.Tag = "bag_aux_slot"
+							sl.TagIdx = q[i]
+							sl.Clickable = true
+						} else {
+							sl.IconImgID = 1
+							sl.IconFrame = -1
+							sl.IconGrade = -1
+							sl.NumText = ""
+							sl.Tag = ""
+							sl.Clickable = false
 						}
-						if it.Kind != "equip" && !server.IsEquippableType(it.Type) {
-							continue
-						}
-						sl := slotWin.Children[eqIdx]
-						sl.IconImgID = 1
-						sl.IconFrame = it.IconIdx
-						sl.IconGrade = it.Grade
-						sl.Tag = "bag_aux_slot"
-						sl.TagIdx = idx
-						sl.Clickable = true
-						eqIdx++
 					}
 				}
 				lu.Root.Children = append(lu.Root.Children, p39)
@@ -400,20 +536,21 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 		}
 	}
 
-	// Populate exact 4x8 = 30 tight official bag slots (GWindow ev=34): 背包1/2 or 移动仓库!
+	// Populate exact 4x8 = 30 tight official bag slots (GWindow ev=34): 背包1/2 or 移动仓库1..9!
 	items := ch.Inventory
 	baseIdx := w.overlayTab * 30
-	selItemName := "点击物品槽选中操作 · 装备可实时换装"
+	selItemName := ""
 	if w.bagInStorage {
-		items = ch.Storage
+		items = ch.StoragePages[w.bagStoragePage]
 		baseIdx = 0
-		selItemName = fmt.Sprintf("移动仓库 (%d 件) · 点击物品可取出", len(items))
-	} else if w.bagTopTab == 2 {
-		selItemName = "分解模式 · 点击装备分解获得铜币与强化卷"
-	} else if w.bagTopTab == 1 {
-		selItemName = "摆摊模式 · 点击物品查看价格或出售"
-	} else if w.bagTopTab == 3 {
-		selItemName = "附魔模式 · 选择装备进行强化附魔"
+		if len(items) == 0 {
+			selItemName = fmt.Sprintf("移动仓库%d (空)", w.bagStoragePage)
+		}
+	}
+
+	var activeQ []int
+	if qPtr := w.activeBagQueue(); qPtr != nil && !w.bagInStorage {
+		activeQ = *qPtr
 	}
 
 	if bagWin := lu.Find(34); bagWin != nil {
@@ -431,6 +568,11 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 					slot.IconFrame = server.DefaultIconForItem(it)
 				}
 				slot.IconGrade = it.Grade
+				slot.IconMask = queueContains(activeQ, realIdx)
+				if w.bagInspect {
+					slot.IconStar = it.Star
+					slot.IconGem = it.GemCount
+				}
 				if it.Count > 1 {
 					slot.NumText = fmt.Sprintf("%d", it.Count)
 				} else {
@@ -441,15 +583,28 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 					if it.Count > 1 {
 						selItemName = fmt.Sprintf("/c%s%s/p x %d", clr, it.Name, it.Count)
 					} else {
-						selItemName = fmt.Sprintf("/c%s%s/p (%s)", clr, it.Name, server.ItemTypeName(it.Type))
+						selItemName = fmt.Sprintf("/c%s%s/p", clr, it.Name)
 					}
 				}
 			} else {
 				slot.IconImgID = 1
 				slot.IconFrame = -1
 				slot.IconGrade = -1
+				slot.IconMask = false
 				slot.NumText = ""
 			}
+		}
+	}
+	if selItemName == "" {
+		switch w.bagTopTab {
+		case 1:
+			selItemName = fmt.Sprintf("摆摊货架: 已上架 %d 件 (点下方物品加入)", len(w.bagStallQueue))
+		case 2:
+			selItemName = fmt.Sprintf("待分解装备: %d 件 (点下方装备加入)", len(w.bagDecomposeQueue))
+		case 3:
+			selItemName = fmt.Sprintf("待附魔装备: %d 件 (点下方装备加入)", len(w.bagEnchantQueue))
+		default:
+			selItemName = "点击选中物品，再次点击打开操作菜单"
 		}
 	}
 	lu.SetText(231, selItemName)
@@ -845,38 +1000,32 @@ func (w *WorldScene) buildOfficialSocialUI(ch *server.Character) {
 }
 
 // =========================================================================
-// 9. OFFICIAL SHOP (42.ui) & MALL (201.ui) — 100% Real items.json & shops/*.json!
+// 9. OFFICIAL SHOP & WORLD MALL (42.ui — 1:1 with UIHandler.createShopItemUI:9077-9577!)
 // =========================================================================
 type resolvedShopRow struct {
 	Item      server.BagItem
 	Def       *server.ItemDef
 	Currency  string // "gold" / "silver" / "coins"
 	UnitPrice int64
+	HotType   int // 1=热卖 (4230), 2=新品 (4231)
 }
 
-func (w *WorldScene) resolveShopRows(isMall bool) (string, []resolvedShopRow) {
+func (w *WorldScene) resolveShopRows() (string, []resolvedShopRow) {
 	db := w.srv.Content()
 	var rows []server.ShopRowDef
 	title := "物品商店"
-	if isMall {
-		mallTitles := []string{"世界商城·神兵装备", "世界商城·坐骑时装", "世界商城·补给秘卷", "世界商城·宝石材料"}
-		tab := w.shopSubTab % len(mallTitles)
-		if tab < 0 {
-			tab = 0
+	shopID := w.activeShopID
+	if shopID <= 0 {
+		shopID = 202
+	}
+	if shopID == 4 {
+		title = "世界商城"
+		rows = db.WorldMallRows()
+	} else if sh := db.GetShop(shopID); sh != nil {
+		if sh.Name != "" {
+			title = sh.Name
 		}
-		title = mallTitles[tab]
-		rows = db.MallItems(tab)
-	} else {
-		shopID := w.activeShopID
-		if shopID <= 0 {
-			shopID = 202 // 补给商人 / 物品商人
-		}
-		if sh := db.GetShop(shopID); sh != nil {
-			if sh.Name != "" {
-				title = sh.Name
-			}
-			rows = sh.Rows
-		}
+		rows = sh.Rows
 	}
 	out := make([]resolvedShopRow, 0, len(rows))
 	for _, r := range rows {
@@ -900,135 +1049,28 @@ func (w *WorldScene) resolveShopRows(isMall bool) (string, []resolvedShopRow) {
 			Def:       def,
 			Currency:  curr,
 			UnitPrice: price,
+			HotType:   r.HotType,
 		})
 	}
 	return title, out
 }
 
 func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
-	isMall := (w.overlayTab == 1)
-	if isMall {
-		lu := w.loadOfficialUI(201, false)
-		if lu == nil {
-			return
-		}
-		title, list := w.resolveShopRows(true)
-		lu.SetText(20101, title)
-		for _, ev := range []int32{20104, 20109, 20110} {
-			if p := lu.Find(ev); p != nil {
-				p.Visible = false
-			}
-		}
-		if tabs := lu.Find(240); tabs != nil {
-			tabLabels := []string{"装备", "坐骑", "补给", "宝石"}
-			for i, c := range tabs.Children {
-				if i < len(tabLabels) {
-					c.Text = tabLabels[i]
-				}
-				c.Focused = (i == w.shopSubTab)
-				c.Tag = "mall_tab"
-				c.TagIdx = i
-				c.Clickable = true
-			}
-		}
-		perPage := 10
-		if win := lu.Find(20102); win != nil && len(win.Children) > 0 {
-			perPage = len(win.Children)
-		}
-		maxPage := max(0, (len(list)-1)/max(1, perPage))
-		if w.pageIdx > maxPage {
-			w.pageIdx = maxPage
-		}
-		start := w.pageIdx * perPage
-		pageList := list
-		if start < len(list) {
-			end := min(len(list), start+perPage)
-			pageList = list[start:end]
-		} else {
-			pageList = nil
-		}
-		if w.overlaySel >= len(pageList) {
-			w.overlaySel = 0
-		}
-		if win := lu.Find(20102); win != nil {
-			for i, card := range win.Children {
-				if i >= len(pageList) {
-					card.Visible = false
-					continue
-				}
-				e := pageList[i]
-				card.Visible = true
-				card.Focused = (i == w.overlaySel)
-				card.Tag = "shop_card"
-				card.TagIdx = start + i
-				card.Clickable = true
-				if ic := renderer.FindNodeByEvent(card, 917); ic != nil {
-					ic.IconImgID = 1
-					ic.IconFrame = e.Item.IconIdx
-					ic.IconGrade = e.Item.Grade
-					ic.Focused = (i == w.overlaySel)
-				}
-				if nm := renderer.FindNodeByEvent(card, 918); nm != nil {
-					nm.Text = fmt.Sprintf("/c%s%s/p", server.GradeColorHex(e.Item.Grade), e.Item.Name)
-				}
-				if pr := renderer.FindNodeByEvent(card, 961); pr != nil {
-					pr.Text = fmt.Sprintf("%d", e.UnitPrice)
-				}
-				if ci := renderer.FindNodeByEvent(card, 962); ci != nil {
-					ci.IconFrame = currencyFrame(e.Currency)
-				}
-			}
-		}
-		if hdr := lu.Find(20107); hdr != nil && w.overlaySel < len(pageList) {
-			e := pageList[w.overlaySel]
-			if ic := renderer.FindNodeByEvent(hdr, 917); ic != nil {
-				ic.IconImgID = 1
-				ic.IconFrame = e.Item.IconIdx
-				ic.IconGrade = e.Item.Grade
-			}
-			if nm := renderer.FindNodeByEvent(hdr, 918); nm != nil {
-				nm.Text = fmt.Sprintf("/c%s%s/p", server.GradeColorHex(e.Item.Grade), e.Item.Name)
-			}
-			if pr := renderer.FindNodeByEvent(hdr, 961); pr != nil {
-				pr.Text = fmt.Sprintf("%d", e.UnitPrice)
-			}
-			if ci := renderer.FindNodeByEvent(hdr, 962); ci != nil {
-				ci.IconFrame = currencyFrame(e.Currency)
-			}
-			// Bind the top-right action button in 201.ui cleanly to buy selected item
-			var bindBuyBtn func(*renderer.UINode)
-			bindBuyBtn = func(n *renderer.UINode) {
-				if n == nil {
-					return
-				}
-				if n.Type == assets.WidgetGLabel && n.Text == "合成" {
-					n.Text = "购买"
-					n.Tag = "mall_buy_sel"
-					n.TagIdx = start + w.overlaySel
-					n.Clickable = true
-				}
-				for _, c := range n.Children {
-					bindBuyBtn(c)
-				}
-			}
-			bindBuyBtn(lu.Root)
-		}
-		lu.SetText(907, formatCompactNum(ch.Gold))
-		lu.SetText(908, formatCompactNum(ch.Silver))
-		lu.SetText(909, formatCompactNum(ch.Coins))
-		lu.Layout()
-		w.liveUI = lu
-		return
-	}
-
-	// 42.ui 真实 NPC / 物品商店 (支持 购买 / 出售 双页签!)
+	// 1:1 with ShopItem.openItemShop -> UIHandler.createShopItemUI(42.ui):
+	// BOTH World Mall (shopID=4) and NPC Shops (202/204/etc.) use official 42.ui!
 	lu := w.loadOfficialUI(42, false)
 	if lu == nil {
 		return
 	}
+	// Top tabs ev=240: 购买(0) / 出售(1) with exact +3px focus sink (UIHandler.java:9242)
 	if tabs := lu.Find(240); tabs != nil {
+		tabNames := []string{"购买", "出售"}
 		for i, c := range tabs.Children {
+			if i < len(tabNames) {
+				c.Text = tabNames[i]
+			}
 			c.Focused = (i == w.shopSubTab)
+			c.FocusOffY = 3
 			c.Tag = "shop_mode_tab"
 			c.TagIdx = i
 			c.Clickable = true
@@ -1036,12 +1078,18 @@ func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
 	}
 
 	isSell := (w.shopSubTab == 1)
+	perPage := 12
+	if win := lu.Find(4212); win != nil && len(win.Children) > 0 {
+		perPage = len(win.Children)
+	}
+
+	var selItem *server.BagItem
+	var selDef *server.ItemDef
+	var selCurr string = "coins"
+	var selPrice int64
+
 	if isSell {
-		// 出售模式：列出玩家真实背包物品
-		perPage := 10
-		if win := lu.Find(4212); win != nil && len(win.Children) > 0 {
-			perPage = len(win.Children)
-		}
+		// 出售页签 (UIHandler.java:9250-9255): lists player's real inventory!
 		maxPage := max(0, (len(ch.Inventory)-1)/max(1, perPage))
 		if w.pageIdx > maxPage {
 			w.pageIdx = maxPage
@@ -1070,6 +1118,17 @@ func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
 					ic.IconFrame = it.IconIdx
 					ic.IconGrade = it.Grade
 					ic.Focused = (i == w.overlaySel)
+					if it.Count > 1 {
+						ic.NumText = fmt.Sprintf("%d", it.Count)
+					} else {
+						ic.NumText = ""
+					}
+				}
+				if h1 := renderer.FindNodeByEvent(card, 4230); h1 != nil {
+					h1.Visible = false
+				}
+				if h2 := renderer.FindNodeByEvent(card, 4231); h2 != nil {
+					h2.Visible = false
 				}
 				if nm := renderer.FindNodeByEvent(card, 4218); nm != nil {
 					nm.Text = fmt.Sprintf("/c%s%s/p", server.GradeColorHex(it.Grade), it.Name)
@@ -1084,24 +1143,13 @@ func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
 		}
 		if start+w.overlaySel < len(ch.Inventory) {
 			it := ch.Inventory[start+w.overlaySel]
-			sellUnit := max(10, max(50, it.Price)/2)
-			if ic := lu.Find(4207); ic != nil {
-				ic.IconImgID = 1
-				ic.IconFrame = it.IconIdx
-				ic.IconGrade = it.Grade
-			}
-			lu.SetText(4209, fmt.Sprintf("/c%s%s/p (x%d)", server.GradeColorHex(it.Grade), it.Name, it.Count))
-			lu.SetText(4206, fmt.Sprintf("%d", sellUnit*max(1, it.Count)))
+			selItem = &it
+			selDef = w.srv.Content().GetItemDef(it.ID)
+			selCurr = "coins"
+			selPrice = int64(max(10, max(50, it.Price)/2) * max(1, it.Count))
 		}
-		lu.SetText(4211, "出售")
-		lu.SetText(4210, "详情")
-		lu.SetText(4208, "整理")
 	} else {
-		_, list := w.resolveShopRows(false)
-		perPage := 10
-		if win := lu.Find(4212); win != nil && len(win.Children) > 0 {
-			perPage = len(win.Children)
-		}
+		_, list := w.resolveShopRows()
 		maxPage := max(0, (len(list)-1)/max(1, perPage))
 		if w.pageIdx > maxPage {
 			w.pageIdx = maxPage
@@ -1135,6 +1183,13 @@ func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
 					ic.IconGrade = e.Item.Grade
 					ic.Focused = (i == w.overlaySel)
 				}
+				// Official hot/new corner markers (UIHandler.java:9309-9321: 4230=热卖, 4231=新品)
+				if h1 := renderer.FindNodeByEvent(card, 4230); h1 != nil {
+					h1.Visible = (e.HotType == 1)
+				}
+				if h2 := renderer.FindNodeByEvent(card, 4231); h2 != nil {
+					h2.Visible = (e.HotType == 2)
+				}
 				if nm := renderer.FindNodeByEvent(card, 4218); nm != nil {
 					nm.Text = fmt.Sprintf("/c%s%s/p", server.GradeColorHex(e.Item.Grade), e.Item.Name)
 				}
@@ -1148,22 +1203,139 @@ func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
 		}
 		if w.overlaySel < len(pageList) {
 			e := pageList[w.overlaySel]
-			if ic := lu.Find(4207); ic != nil {
-				ic.IconImgID = 1
-				ic.IconFrame = e.Item.IconIdx
-				ic.IconGrade = e.Item.Grade
+			it := e.Item
+			selItem = &it
+			selDef = e.Def
+			selCurr = e.Currency
+			selPrice = e.UnitPrice
+		}
+	}
+
+	// Update top operate bar 1:1 with UIHandler.updateDataToShopItemInfo (UIHandler.java:9456-9554)!
+	canEquip := selItem != nil && server.IsEquippableType(selItem.Type)
+	isStackable := selDef != nil && selDef.StackNum > 1
+	if selItem != nil && selItem.Count > 1 {
+		isStackable = true
+	}
+
+	// 1. Live try-on paper-doll preview (ev=4228) & detail panel shift (ev=4229)!
+	previewIcon := lu.Find(4228)
+	if previewIcon != nil {
+		if canEquip {
+			previewIcon.Visible = true
+			previewIcon.Sprite = w.getComparePaperDoll(ch, *selItem)
+			if selItem.Type == 11 {
+				previewIcon.SpriteOffY = 10
+			} else {
+				previewIcon.SpriteOffY = 12
 			}
-			lu.SetText(4209, fmt.Sprintf("/c%s%s/p", server.GradeColorHex(e.Item.Grade), e.Item.Name))
-			if pLbl := lu.Find(4206); pLbl != nil {
-				pLbl.Text = fmt.Sprintf("%d", e.UnitPrice)
-				pLbl.TextAnchor = 20 // left-aligned
-				pLbl.VmData[2] -= 10 // hug copper icon closely so it never touches 买99个
+		} else {
+			previewIcon.Visible = false
+			previewIcon.Sprite = nil
+		}
+	}
+	if detPanel := lu.Find(4229); detPanel != nil {
+		if canEquip && previewIcon != nil {
+			detPanel.VmData[2] = previewIcon.VmData[2] + previewIcon.VmData[4] + 10
+		} else {
+			detPanel.VmData[2] = 15
+		}
+	}
+
+	// 2. Top selected icon (4207 — clickable to open 15.ui rich detail!), name (4209), currency (4223), price (4206)
+	if ic := lu.Find(4207); ic != nil {
+		if selItem != nil {
+			ic.Visible = true
+			ic.IconImgID = 1
+			ic.IconFrame = selItem.IconIdx
+			ic.IconGrade = selItem.Grade
+			ic.Tag = "shop_sel_detail"
+			ic.Clickable = true
+		} else {
+			ic.Visible = false
+		}
+	}
+	if nm := lu.Find(4209); nm != nil {
+		if selItem != nil {
+			nm.Visible = true
+			nm.Text = fmt.Sprintf("/c%s%s/p", server.GradeColorHex(selItem.Grade), selItem.Name)
+			nm.Tag = "shop_sel_detail"
+			nm.Clickable = true
+		} else {
+			nm.Visible = false
+		}
+	}
+	if cm := lu.Find(4223); cm != nil {
+		if selItem != nil {
+			cm.Visible = true
+			cm.IconFrame = currencyFrame(selCurr)
+		} else {
+			cm.Visible = false
+		}
+	}
+	if pLbl := lu.Find(4206); pLbl != nil {
+		if selItem != nil {
+			pLbl.Visible = true
+			pLbl.Text = fmt.Sprintf("%d", selPrice)
+			pLbl.TextAnchor = 20
+		} else {
+			pLbl.Visible = false
+		}
+	}
+
+	// 3. Exact official operate buttons visibility (UIHandler.java:9516-9540)!
+	//    Stackable buy: [买99个 (4208)] [买30个 (4210)] [买1个 (4211)]
+	//    Non-stackable equipment buy: ONLY [购买 (4211)]!
+	//    Stackable sell: [出售全部 (4210)] [出售 (4211)]
+	//    Non-stackable sell: ONLY [出售 (4211)]!
+	b99 := lu.Find(4208)
+	b30 := lu.Find(4210)
+	b1 := lu.Find(4211)
+	if b99 != nil {
+		b99.Visible = false
+	}
+	if b30 != nil {
+		b30.Visible = false
+	}
+	if b1 != nil {
+		b1.Visible = false
+	}
+	if selItem != nil {
+		if !isSell {
+			if isStackable {
+				if b99 != nil {
+					b99.Visible = true
+					b99.Text = "买99个"
+				}
+				if b30 != nil {
+					b30.Visible = true
+					b30.Text = "买30个"
+				}
+				if b1 != nil {
+					b1.Visible = true
+					b1.Text = "买1个"
+				}
+			} else if b1 != nil {
+				b1.Visible = true
+				b1.Text = "购买"
+			}
+		} else {
+			if isStackable {
+				if b30 != nil {
+					b30.Visible = true
+					b30.Text = "出售全部"
+				}
+				if b1 != nil {
+					b1.Visible = true
+					b1.Text = "出售"
+				}
+			} else if b1 != nil {
+				b1.Visible = true
+				b1.Text = "出售"
 			}
 		}
-		lu.SetText(4211, "买1个")
-		lu.SetText(4210, "买30个")
-		lu.SetText(4208, "买99个")
 	}
+
 	lu.SetText(907, formatCompactNum(ch.Gold))
 	lu.SetText(908, formatCompactNum(ch.Silver))
 	lu.SetText(909, formatCompactNum(ch.Coins))
@@ -1571,30 +1743,47 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 		w.overlayTab = hit.TagIdx
 		w.bagSelIdx = 0
 		w.rebuildOverlayBtns()
-	case "bag_toggle_storage":
-		w.bagInStorage = !w.bagInStorage
-		w.bagSelIdx = 0
-		w.rebuildOverlayBtns()
-	case "bag_toggle_inspect":
-		w.bagInspect = !w.bagInspect
-		if w.bagInspect {
-			items := ch.Inventory
-			idx := w.overlayTab*30 + w.bagSelIdx
-			if w.bagInStorage {
-				items = ch.Storage
-				idx = w.bagSelIdx
-			}
-			if idx >= 0 && idx < len(items) {
-				it := items[idx]
-				rich := server.FormatRichItemDesc(it, w.srv.Content().GetItemDef(it.ID))
-				w.pushDetailWindow("物品属性查询", rich, []string{"关闭"}, []func(){nil})
-			}
+	case "bag_storage_menu":
+		// 1:1 MoveWarehouse.java:38 — popup 16.ui choice menu for 移动仓库1..移动仓库9!
+		opts := make([]string, 0, 10)
+		cbs := make([]func(), 0, 10)
+		for p := 1; p <= 9; p++ {
+			pageNum := p
+			cnt := len(ch.StoragePages[pageNum])
+			lbl := fmt.Sprintf("移动仓库%d (%d)", pageNum, cnt)
+			opts = append(opts, lbl)
+			cbs = append(cbs, func() {
+				w.bagInStorage = true
+				w.bagStoragePage = pageNum
+				w.bagSelIdx = 0
+				w.rebuildOverlayBtns()
+			})
 		}
+		opts = append(opts, "返回背包")
+		cbs = append(cbs, func() {
+			w.bagInStorage = false
+			w.bagSelIdx = 0
+			w.rebuildOverlayBtns()
+		})
+		w.pushChoiceMenu(opts, cbs)
+	case "bag_toggle_inspect":
+		// 1:1 EVENT_ALL_MENU_SHOW_STAR: toggles star/gem badges right on every GIcon!
+		w.bagInspect = !w.bagInspect
 		w.rebuildOverlayBtns()
+	case "bag_stall_type":
+		// 1:1 Enchant.doChangeShopTypeMenu (Enchant.java:300): 普通摆摊 / 附魔摆摊
+		w.pushChoiceMenu(
+			[]string{"普通摆摊", "附魔摆摊", "取消"},
+			[]func(){
+				func() { w.bagShopType = 0; w.rebuildOverlayBtns() },
+				func() { w.bagShopType = 1; w.rebuildOverlayBtns() },
+				nil,
+			},
+		)
 	case "equip_slot":
 		slotPos := hit.TagIdx
 		if eq, ok := ch.Equipped[slotPos]; ok {
-			rich := server.FormatRichItemDesc(eq, w.srv.Content().GetItemDef(eq.ID))
+			rich := server.FormatItemDescForChar(eq, w.srv.Content().GetItemDef(eq.ID), ch, nil, nil)
 			w.pushChoiceMenu(
 				[]string{"卸下装备", "查看详情", "取消"},
 				[]func(){
@@ -1620,54 +1809,83 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			)
 		}
 	case "bag_aux_slot":
-		realIdx := hit.TagIdx
-		if realIdx >= 0 && realIdx < len(ch.Inventory) {
-			it := ch.Inventory[realIdx]
-			if w.bagTopTab == 2 {
-				w.pushConfirmDialog("分解确认", fmt.Sprintf("确定分解 /c%s%s/p 吗？\n分解可获得铜币与装备强化材料。", server.GradeColorHex(it.Grade), it.Name), func() {
-					w.srv.DecomposeBagItem(realIdx)
-					w.rebuildOverlayBtns()
-				})
-			} else {
-				rich := server.FormatRichItemDesc(it, w.srv.Content().GetItemDef(it.ID))
-				w.pushDetailWindow("装备信息", rich, []string{"出售换币", "关闭"}, []func(){
-					func() {
-						w.srv.SellBagItem(realIdx)
-						w.rebuildOverlayBtns()
-					},
-					nil,
-				})
-			}
+		// Clicking an item in 67.ui upper queue removes it cleanly from the queue (UIHandler.java:12167)!
+		if qPtr := w.activeBagQueue(); qPtr != nil {
+			toggleQueueIndex(qPtr, hit.TagIdx)
+			w.rebuildOverlayBtns()
 		}
 	case "bag_aux_action":
-		realIdx := w.overlayTab*30 + w.bagSelIdx
-		if w.bagTopTab == 2 && !w.bagInStorage && realIdx >= 0 && realIdx < len(ch.Inventory) {
-			it := ch.Inventory[realIdx]
-			w.pushConfirmDialog("分解确认", fmt.Sprintf("确定分解 /c%s%s/p 吗？", server.GradeColorHex(it.Grade), it.Name), func() {
-				w.srv.DecomposeBagItem(realIdx)
+		switch w.bagTopTab {
+		case 1: // 摆摊: 开始摆摊 / 收摊
+			if ch.ShopMode {
+				w.srv.StopStall()
+				w.bagStallQueue = nil
+				w.rebuildOverlayBtns()
+				return
+			}
+			if len(w.bagStallQueue) == 0 {
+				w.srv.SendChat("系统", "请先点击下方背包物品上架到摆摊货架")
+				return
+			}
+			stallTitle := ch.Name + "的精品小摊"
+			if w.bagShopType == 1 {
+				stallTitle = ch.Name + "的附魔工坊"
+			}
+			w.pushConfirmDialog("开始摆摊", fmt.Sprintf("摊位名：/cFFD860%s/p\n上架商品：/c00FF00%d 件/p\n确认在当前位置开启摆摊吗？", stallTitle, len(w.bagStallQueue)), func() {
+				if w.srv.StartStall(stallTitle, w.bagShopType, w.bagStallQueue) {
+					w.rebuildOverlayBtns()
+				}
+			})
+		case 2: // 批量分解 (67.ui ev=43)
+			if len(w.bagDecomposeQueue) == 0 {
+				w.srv.SendChat("系统", "请先点击下方背包装备加入分解列表")
+				return
+			}
+			cnt := len(w.bagDecomposeQueue)
+			qCopy := append([]int(nil), w.bagDecomposeQueue...)
+			w.pushConfirmDialog("批量分解确认", fmt.Sprintf("确定要批量分解上方 /cFFFF00%d 件装备/p 吗？\n分解后装备消失并获得铜币与强化卷。", cnt), func() {
+				w.srv.DecomposeBagItems(qCopy)
+				w.bagDecomposeQueue = nil
 				w.rebuildOverlayBtns()
 			})
-		} else {
-			w.srv.SendChat("系统", "请在下方背包中选择一件装备进行操作")
+		case 3: // 装备附魔 (67.ui ev=43)
+			if len(w.bagEnchantQueue) == 0 {
+				w.srv.SendChat("系统", "请先点击下方背包装备加入附魔列表")
+				return
+			}
+			cnt := len(w.bagEnchantQueue)
+			qCopy := append([]int(nil), w.bagEnchantQueue...)
+			w.pushConfirmDialog("装备附魔确认", fmt.Sprintf("为 /c42ADF8%d 件装备/p 注入永久附魔属性并提升星级？\n消耗：/cFFD700%d 铜币/p", cnt, cnt*1000), func() {
+				w.srv.EnchantBagItems(qCopy)
+				w.bagEnchantQueue = nil
+				w.rebuildOverlayBtns()
+			})
 		}
 	case "bag_slot":
+		// 1:1 Official feel: 1st tap selects slot & updates item bar; 2nd tap on already-selected slot acts/opens menu!
+		wasSelected := (w.bagSelIdx == hit.TagIdx)
 		w.bagSelIdx = hit.TagIdx
-		w.rebuildOverlayBtns()
 		if w.bagInStorage {
-			if hit.TagIdx >= 0 && hit.TagIdx < len(ch.Storage) {
-				it := ch.Storage[hit.TagIdx]
-				rich := server.FormatRichItemDesc(it, w.srv.Content().GetItemDef(it.ID))
+			list := ch.StoragePages[w.bagStoragePage]
+			if !wasSelected {
+				w.rebuildOverlayBtns()
+				return
+			}
+			if hit.TagIdx >= 0 && hit.TagIdx < len(list) {
+				it := list[hit.TagIdx]
+				comp, compDef := w.equippedCompareForItem(ch, it)
+				rich := server.FormatItemDescForChar(it, w.srv.Content().GetItemDef(it.ID), ch, comp, compDef)
 				w.pushChoiceMenu(
 					[]string{"取出到背包", "查看详情", "取消"},
 					[]func(){
 						func() {
-							w.srv.TakeStorageItem(hit.TagIdx)
+							w.srv.TakeStorageItemFromPage(w.bagStoragePage, hit.TagIdx)
 							w.rebuildOverlayBtns()
 						},
 						func() {
 							w.pushDetailWindow("仓库物品详情", rich, []string{"取出到背包", "关闭"}, []func(){
 								func() {
-									w.srv.TakeStorageItem(hit.TagIdx)
+									w.srv.TakeStorageItemFromPage(w.bagStoragePage, hit.TagIdx)
 									w.rebuildOverlayBtns()
 								},
 								nil,
@@ -1680,6 +1898,25 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			return
 		}
 		realIdx := w.overlayTab*30 + hit.TagIdx
+		// In 摆摊(1) / 分解(2) / 附魔(3) modes, tapping a bag item toggles it directly into 67.ui upper queue!
+		if w.bagTopTab != 0 {
+			if realIdx >= 0 && realIdx < len(ch.Inventory) {
+				it := ch.Inventory[realIdx]
+				isEq := it.Kind == "equip" || server.IsEquippableType(it.Type)
+				if (w.bagTopTab == 2 || w.bagTopTab == 3) && !isEq {
+					w.srv.SendChat("系统", fmt.Sprintf("[%s] 不是装备，无法加入此队列", it.Name))
+				} else if qPtr := w.activeBagQueue(); qPtr != nil {
+					toggleQueueIndex(qPtr, realIdx)
+				}
+			}
+			w.rebuildOverlayBtns()
+			return
+		}
+		// Standard 装备 tab: 1st tap selects, 2nd tap opens official 16.ui choice menu!
+		if !wasSelected {
+			w.rebuildOverlayBtns()
+			return
+		}
 		if realIdx >= 0 && realIdx < len(ch.Inventory) {
 			it := ch.Inventory[realIdx]
 			isEq := it.Kind == "equip" || server.IsEquippableType(it.Type)
@@ -1687,26 +1924,9 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			if isEq {
 				useLbl = "装备"
 			}
-			rich := server.FormatRichItemDesc(it, w.srv.Content().GetItemDef(it.ID))
-			if w.bagTopTab == 2 && isEq {
-				w.pushChoiceMenu(
-					[]string{"立即分解", "查看详情", "取消"},
-					[]func(){
-						func() {
-							w.pushConfirmDialog("分解确认", fmt.Sprintf("确定分解 /c%s%s/p 吗？", server.GradeColorHex(it.Grade), it.Name), func() {
-								w.srv.DecomposeBagItem(realIdx)
-								w.rebuildOverlayBtns()
-							})
-						},
-						func() {
-							w.pushDetailWindow("物品详情", rich, []string{"关闭"}, []func(){nil})
-						},
-						nil,
-					},
-				)
-				return
-			}
-			opts := []string{useLbl, "查看详情", "存入仓库"}
+			comp, compDef := w.equippedCompareForItem(ch, it)
+			rich := server.FormatItemDescForChar(it, w.srv.Content().GetItemDef(it.ID), ch, comp, compDef)
+			opts := []string{useLbl, "查看详情", fmt.Sprintf("存入仓库%d", w.bagStoragePage), "丢弃", "取消"}
 			cbs := []func(){
 				func() {
 					if w.srv.UseBagItem(realIdx) {
@@ -1726,27 +1946,17 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 					})
 				},
 				func() {
-					w.srv.StoreBagItem(realIdx)
+					w.srv.StoreBagItemToPage(realIdx, w.bagStoragePage)
 					w.rebuildOverlayBtns()
 				},
-			}
-			if isEq {
-				opts = append(opts, "分解装备")
-				cbs = append(cbs, func() {
-					w.pushConfirmDialog("分解确认", fmt.Sprintf("确定分解 /c%s%s/p 获得铜币/材料吗？", server.GradeColorHex(it.Grade), it.Name), func() {
-						w.srv.DecomposeBagItem(realIdx)
+				func() {
+					w.pushConfirmDialog("丢弃确认", fmt.Sprintf("确定要丢弃 /cFFFF00%s x%d/p 吗？", it.Name, it.Count), func() {
+						w.srv.DiscardBagItem(realIdx)
 						w.rebuildOverlayBtns()
 					})
-				})
+				},
+				nil,
 			}
-			opts = append(opts, "丢弃", "取消")
-			cbs = append(cbs, func() {
-				w.pushConfirmDialog("丢弃确认", fmt.Sprintf("确定要丢弃 /cFFFF00%s x%d/p 吗？", it.Name, it.Count), func() {
-					w.srv.DiscardBagItem(realIdx)
-					w.rebuildOverlayBtns()
-				})
-			}, nil)
-			// Exact official 16.ui choice menu -> 15.ui rich detail / 14.ui confirm!
 			w.pushChoiceMenu(opts, cbs)
 		}
 	case "char_tab":
@@ -1850,84 +2060,73 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 		if hit.TagIdx >= 0 && hit.TagIdx < len(ais) {
 			w.srv.SendChat("系统", fmt.Sprintf("已添加 [%s] 为好友", ais[hit.TagIdx].Name))
 		}
-	case "mall_tab":
-		w.shopSubTab = hit.TagIdx
-		w.pageIdx = 0
-		w.overlaySel = 0
-		w.rebuildOverlayBtns()
-	case "mall_buy_sel":
-		_, list := w.resolveShopRows(true)
-		if hit.TagIdx >= 0 && hit.TagIdx < len(list) {
-			e := list[hit.TagIdx]
-			w.srv.BuyShopItem(e.Item, 1, e.Currency, e.UnitPrice)
-			w.rebuildOverlayBtns()
-		}
 	case "shop_mode_tab":
 		w.shopSubTab = hit.TagIdx
 		w.pageIdx = 0
 		w.overlaySel = 0
 		w.rebuildOverlayBtns()
+	case "shop_sel_detail":
+		// Clicking top icon (4207) or name (4209) opens official 15.ui item detail + equipped comparison!
+		if w.shopSubTab == 1 {
+			realIdx := w.pageIdx*12 + w.overlaySel
+			if realIdx >= 0 && realIdx < len(ch.Inventory) {
+				it := ch.Inventory[realIdx]
+				comp, compDef := w.equippedCompareForItem(ch, it)
+				rich := server.FormatItemDescForChar(it, w.srv.Content().GetItemDef(it.ID), ch, comp, compDef)
+				w.pushDetailWindow("物品详情", rich, []string{"出售", "关闭"}, []func(){
+					func() { w.srv.SellBagItemQty(realIdx, 1); w.rebuildOverlayBtns() },
+					nil,
+				})
+			}
+		} else {
+			_, list := w.resolveShopRows()
+			realIdx := w.pageIdx*12 + w.overlaySel
+			if realIdx >= 0 && realIdx < len(list) {
+				e := list[realIdx]
+				comp, compDef := w.equippedCompareForItem(ch, e.Item)
+				rich := server.FormatItemDescForChar(e.Item, e.Def, ch, comp, compDef)
+				w.pushDetailWindow("商品详情", rich, []string{"购买", "关闭"}, []func(){
+					func() { w.srv.BuyShopItem(e.Item, 1, e.Currency, e.UnitPrice); w.rebuildOverlayBtns() },
+					nil,
+				})
+			}
+		}
 	case "shop_sell_card":
 		realIdx := hit.TagIdx
 		if realIdx >= 0 && realIdx < len(ch.Inventory) {
+			localIdx := realIdx % 12
+			if w.overlaySel != localIdx {
+				w.overlaySel = localIdx
+				w.rebuildOverlayBtns()
+				return
+			}
 			it := ch.Inventory[realIdx]
-			sellTotal := max(10, max(50, it.Price)/2) * max(1, it.Count)
-			w.overlaySel = realIdx % 10
-			w.rebuildOverlayBtns()
-			rich := server.FormatRichItemDesc(it, w.srv.Content().GetItemDef(it.ID))
-			w.pushChoiceMenu(
-				[]string{fmt.Sprintf("出售 (+%d铜币)", sellTotal), "查看详情", "取消"},
-				[]func(){
-					func() {
-						w.srv.SellBagItem(realIdx)
-						w.rebuildOverlayBtns()
-					},
-					func() {
-						w.pushDetailWindow("物品详情", rich, []string{"出售", "关闭"}, []func(){
-							func() {
-								w.srv.SellBagItem(realIdx)
-								w.rebuildOverlayBtns()
-							},
-							nil,
-						})
-					},
-					nil,
-				},
-			)
+			comp, compDef := w.equippedCompareForItem(ch, it)
+			rich := server.FormatItemDescForChar(it, w.srv.Content().GetItemDef(it.ID), ch, comp, compDef)
+			w.pushDetailWindow("物品详情", rich, []string{"出售", "关闭"}, []func(){
+				func() { w.srv.SellBagItemQty(realIdx, 1); w.rebuildOverlayBtns() },
+				nil,
+			})
 		}
 	case "shop_card":
-		isMall := (w.overlayTab == 1)
-		_, list := w.resolveShopRows(isMall)
+		_, list := w.resolveShopRows()
 		idx := hit.TagIdx
 		if idx >= 0 && idx < len(list) {
+			localIdx := idx % 12
+			if w.overlaySel != localIdx {
+				// 1st tap selects item & updates live try-on paper-doll + top buy buttons (1:1 UIHandler.java)!
+				w.overlaySel = localIdx
+				w.rebuildOverlayBtns()
+				return
+			}
+			// 2nd tap opens 15.ui rich detail with equipped comparison!
 			e := list[idx]
-			perPage := 10
-			w.overlaySel = idx % perPage
-			w.rebuildOverlayBtns()
-			rich := server.FormatRichItemDesc(e.Item, e.Def)
-			w.pushChoiceMenu(
-				[]string{"购买 1 个", "购买 10 个", "查看详情", "取消"},
-				[]func(){
-					func() {
-						w.srv.BuyShopItem(e.Item, 1, e.Currency, e.UnitPrice)
-						w.rebuildOverlayBtns()
-					},
-					func() {
-						w.srv.BuyShopItem(e.Item, 10, e.Currency, e.UnitPrice)
-						w.rebuildOverlayBtns()
-					},
-					func() {
-						w.pushDetailWindow("商品详情", rich, []string{"立即购买", "关闭"}, []func(){
-							func() {
-								w.srv.BuyShopItem(e.Item, 1, e.Currency, e.UnitPrice)
-								w.rebuildOverlayBtns()
-							},
-							nil,
-						})
-					},
-					nil,
-				},
-			)
+			comp, compDef := w.equippedCompareForItem(ch, e.Item)
+			rich := server.FormatItemDescForChar(e.Item, e.Def, ch, comp, compDef)
+			w.pushDetailWindow("商品详情", rich, []string{"购买", "关闭"}, []func(){
+				func() { w.srv.BuyShopItem(e.Item, 1, e.Currency, e.UnitPrice); w.rebuildOverlayBtns() },
+				nil,
+			})
 		}
 	case "ach_claim":
 		achs := []struct {
@@ -2020,22 +2219,22 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			w.rebuildOverlayBtns()
 		case 44: // 3.ui 确定
 			w.srv.SaveNow()
-		case 4208, 4210, 4211: // 42.ui 买99个 / 买30个 / 买1个 (or 出售/详情/整理 in sell tab)
+		case 4208, 4210, 4211: // 42.ui 买99个/买30个/买1个 (or 出售全部/出售 in sell tab, UIHandler.java:9516-9540!)
 			if w.shopSubTab == 1 {
-				realIdx := w.pageIdx*10 + w.overlaySel
-				switch ev {
-				case 4211: // 出售
-					w.srv.SellBagItem(realIdx)
-				case 4210: // 详情
-					if realIdx >= 0 && realIdx < len(ch.Inventory) {
-						it := ch.Inventory[realIdx]
-						rich := server.FormatRichItemDesc(it, w.srv.Content().GetItemDef(it.ID))
-						w.pushDetailWindow("物品详情", rich, []string{"关闭"}, []func(){nil})
-					}
-				case 4208: // 整理
-					w.srv.SortBag()
+				realIdx := w.pageIdx*12 + w.overlaySel
+				if realIdx < 0 || realIdx >= len(ch.Inventory) {
+					return
 				}
-				w.rebuildOverlayBtns()
+				it := ch.Inventory[realIdx]
+				if ev == 4210 { // 出售全部
+					w.pushConfirmDialog("出售确认", fmt.Sprintf("确定出售全部 /c%s%s x%d/p 吗？", server.GradeColorHex(it.Grade), it.Name, it.Count), func() {
+						w.srv.SellBagItemQty(realIdx, 0)
+						w.rebuildOverlayBtns()
+					})
+				} else if ev == 4211 { // 出售 1 个
+					w.srv.SellBagItemQty(realIdx, 1)
+					w.rebuildOverlayBtns()
+				}
 				return
 			}
 			qty := 1
@@ -2044,8 +2243,8 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			} else if ev == 4210 {
 				qty = 30
 			}
-			_, list := w.resolveShopRows(false)
-			realIdx := w.pageIdx*10 + w.overlaySel
+			_, list := w.resolveShopRows()
+			realIdx := w.pageIdx*12 + w.overlaySel
 			if realIdx >= 0 && realIdx < len(list) {
 				e := list[realIdx]
 				w.srv.BuyShopItem(e.Item, qty, e.Currency, e.UnitPrice)
@@ -2101,12 +2300,12 @@ func (w *WorldScene) drawActiveOverlay(screen *ebiten.Image, ch *server.Characte
 		return
 	}
 
-	// 2. Official Full-Screen .ui Screen (2.ui, 3.ui, 37.ui, 42.ui, 44.ui, 46.ui, 52.ui, 60.ui, 64.ui, 73.ui, 79.ui, 87.ui, 91.ui, 167.ui, 184.ui, 201.ui, 314.ui)
+	// 2. Official Full-Screen .ui Screen (exact pure black 0,0,0 letterbox matching base.apk.1.1!)
 	if w.liveUI != nil {
 		if w.overlay == overlayNPC {
 			vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{0, 0, 0, 125}, false)
 		} else {
-			vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{12, 14, 22, 255}, false)
+			vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{0, 0, 0, 255}, false)
 		}
 		w.liveUI.Draw(screen)
 		return

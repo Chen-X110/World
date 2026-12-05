@@ -67,12 +67,20 @@ type WorldScene struct {
 	overlayTab   int
 	overlaySel   int
 	pageIdx      int
-	bagTopTab    int  // 0=装备, 1=摆摊, 2=分解, 3=附魔 (2.ui ev=240)
-	bagInStorage bool // true when viewing 移动仓库 in 2.ui
-	bagInspect   bool // true when 查询 mode is toggled in 2.ui
-	activeShopID int  // real shop ID opened from NPC or HUD (default 202/204)
-	shopSubTab   int  // 42.ui 0=购买 / 1=出售, or 201.ui mall category 0..3
-	mapRegionIdx int
+	bagTopTab         int  // 0=装备, 1=摆摊, 2=分解, 3=附魔 (2.ui ev=240)
+	bagInStorage      bool // true when viewing 移动仓库 in 2.ui
+	bagStoragePage    int  // 1..9 (移动仓库1..移动仓库9, MoveWarehouse.java)
+	bagInspect        bool // true when 查询 star/gem badge mode is active
+	bagShopType       int  // 0=普通摆摊, 1=附魔摆摊 (Enchant.java)
+	bagStallQueue     []int
+	bagDecomposeQueue []int
+	bagEnchantQueue   []int
+	activeShopID      int // real shop ID opened from NPC or HUD (4=世界商城, 202=补给商人, 204=装备商人)
+	shopSubTab        int // 42.ui 0=购买 / 1=出售
+	shopPreviewSpr    *renderer.SpritePlayer
+	shopPreviewKey    string
+	stallSignImg      *ebiten.Image // official common/9.png player stall sign
+	mapRegionIdx      int
 	wmTick       int
 	wmImg        *ebiten.Image
 	liveUI       *renderer.LiveUI
@@ -216,6 +224,55 @@ func (w *WorldScene) rebuildPlayerPaperDoll(ch *server.Character) {
 	}
 }
 
+// getComparePaperDoll implements com.hz.actor.Player.getCompareSprite(myPlayer, item) 1:1:
+// previews the player's live paper-doll wearing the selected shop/bag equipment!
+func (w *WorldScene) getComparePaperDoll(ch *server.Character, item server.BagItem) *renderer.SpritePlayer {
+	if ch == nil || !server.IsEquippableType(item.Type) {
+		return nil
+	}
+	spec := buildPaperDollSpec(ch)
+	// Official Player.getCompareSprite: stand unmounted when previewing weapons/armor so
+	// the preview fits crisply inside 42.ui's 4228 GGameIcon without overlapping 4207!
+	if item.Type != 11 {
+		spec.MountIcon = 0
+	}
+	slots := server.EquipSlotsForType(item.Type)
+	if len(slots) > 0 && (item.EquipIcon > 0 || item.Type > 0) {
+		switch slots[0] {
+		case 7:
+			spec.HelmetIcon = item.EquipIcon
+		case 3, 5:
+			spec.ClothesIcon = item.EquipIcon
+		case 12:
+			spec.TrousersIcon = item.EquipIcon
+		case 13:
+			spec.ShoulderIcon = item.EquipIcon
+		case 4:
+			spec.BackIcon = item.EquipIcon
+		case 8:
+			spec.WeaponLeftIcon = item.EquipIcon
+			spec.WeaponLeftType = item.Type
+			if server.IsTwoHandWeaponType(item.Type) {
+				spec.WeaponRightIcon = 0
+				spec.WeaponRightType = 0
+			}
+		case 15:
+			spec.MountIcon = item.EquipIcon
+		}
+	}
+	key := spec.Key()
+	if w.shopPreviewSpr != nil && w.shopPreviewKey == key {
+		return w.shopPreviewSpr
+	}
+	sp, err := renderer.NewPaperDollSprite(w.res, spec)
+	if err != nil || sp == nil {
+		return w.playerSpr
+	}
+	w.shopPreviewSpr = sp
+	w.shopPreviewKey = key
+	return sp
+}
+
 func (w *WorldScene) centerCameraOnPlayer() {
 	w.mapRender.CamX = w.playerPX - float64(LogicalWidth)/2
 	w.mapRender.CamY = w.playerPY - float64(LogicalHeight)/2
@@ -246,9 +303,13 @@ func (w *WorldScene) buildHUDBtns() {
 		{x: 2, y: 274, w: 44, h: 44, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
 		{x: 2, y: 322, w: 44, h: 44, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
 
-		// Right side official icons (充值 / 商城)
+		// Right side official icons (充值 / 商城 — UIAction.java:2135 doBrowseShop(4) -> 42.ui!)
 		{x: LogicalWidth - 44, y: 92, w: 44, h: 50, iconSet: 508, iconFrame: 29, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
-		{x: LogicalWidth - 44, y: 142, w: 44, h: 44, iconSet: 510, iconFrame: 9, onTap: func() { w.openOverlayTab(overlayShop, 1) }},
+		{x: LogicalWidth - 44, y: 142, w: 44, h: 44, iconSet: 510, iconFrame: 9, onTap: func() {
+			w.activeShopID = 4
+			w.shopSubTab = 0
+			w.openOverlayTab(overlayShop, 0)
+		}},
 
 		// Bottom Row 1 (always visible): 聊天 + 任务 / 背包 / 人物 / 周围 / 领地 / 收起
 		{x: 0, y: row1Y + 4, w: 76, h: 44, onTap: func() { w.openOverlayTab(overlayChat, 0) }},
@@ -268,7 +329,11 @@ func (w *WorldScene) buildHUDBtns() {
 		btns = append(btns,
 			uiRectBtn{x: 38, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 21, onTap: func() { w.openOverlayTab(overlayMap, 0) }},   // 地图
 			uiRectBtn{x: 78, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 12, onTap: func() { w.openOverlayTab(overlaySocial, 0) }}, // 社交
-			uiRectBtn{x: 118, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 11, onTap: func() { w.openOverlayTab(overlayShop, 0) }},  // 药品
+			uiRectBtn{x: 118, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 11, onTap: func() {
+				w.activeShopID = 202
+				w.shopSubTab = 0
+				w.openOverlayTab(overlayShop, 0)
+			}}, // 药品
 			uiRectBtn{x: 158, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 28, onTap: func() { w.openOverlay(overlayAchieve) }},     // 成就
 			uiRectBtn{x: 198, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 8, onTap: func() { w.openOverlay(overlayPet) }},          // 宠物
 			uiRectBtn{x: 238, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 9, onTap: func() { w.openOverlay(overlayMail) }},         // 邮件
@@ -520,6 +585,9 @@ func (w *WorldScene) Update() {
 	if w.destFxSpr != nil {
 		w.destFxSpr.Update()
 	}
+	if w.shopPreviewSpr != nil {
+		w.shopPreviewSpr.Update()
+	}
 	for _, sp := range w.spriteCache {
 		if sp != nil && sp != w.playerSpr {
 			sp.Update()
@@ -588,7 +656,11 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 			IsAI:     true,
 		})
 	}
-	// Official WorldOL: own player has floating crystal (SPR #1216) above head, no cluttered name text!
+	// Official WorldOL: own player has floating crystal (SPR #1216) above head, or stall sign when in ShopMode!
+	playerLabel := ""
+	if ch.ShopMode {
+		playerLabel = "【摊】" + ch.ShopName
+	}
 	entities = append(entities, renderer.WorldEntity{
 		PX:            w.playerPX,
 		PY:            w.playerPY,
@@ -596,6 +668,8 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 		Dir:           w.playerDir,
 		Sprite:        w.playerSpr,
 		OverlaySprite: w.pointerSpr,
+		Label:         playerLabel,
+		LabelClr:      color.RGBA{255, 224, 90, 255},
 		IsPlayer:      true,
 	})
 

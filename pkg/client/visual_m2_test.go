@@ -1,18 +1,16 @@
 package client
 
 import (
+	"fmt"
 	"image"
-	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"worldol-native/pkg/assets"
-	"worldol-native/pkg/client/renderer"
 	"worldol-native/pkg/server"
 )
 
@@ -49,98 +47,122 @@ func saveEbitenPNG(img *ebiten.Image, path string) {
 
 func (g *m2CaptureGame) Draw(screen *ebiten.Image) {
 	ws := g.app.world
-	res := g.app.res
-	fb := renderer.GetFontBook()
+	srv := g.app.srv
 
 	switch g.step {
 	case 0:
-		// 1. Paper-doll 6-character showcase!
-		buf := ebiten.NewImage(LogicalWidth, LogicalHeight)
-		buf.Fill(color.RGBA{26, 36, 54, 255})
-		specs := []struct {
-			label string
-			spec  renderer.PaperDollSpec
-		}{
-			{"男·初始", renderer.PaperDollSpec{Sex: 0}},
-			{"男·圣诞银龙", renderer.PaperDollSpec{Sex: 0, HelmetIcon: 10077, ClothesIcon: 6137, TrousersIcon: 7089, ShoulderIcon: 4027, BackIcon: 5001, WeaponLeftIcon: 8030, WeaponLeftType: 13}},
-			{"男·白狼虎刀", renderer.PaperDollSpec{Sex: 0, ClothesIcon: 6082, TrousersIcon: 7049, WeaponLeftIcon: 8197, WeaponLeftType: 16, MountIcon: 14017}},
-			{"女·初始", renderer.PaperDollSpec{Sex: 1}},
-			{"女·圣诞法杖", renderer.PaperDollSpec{Sex: 1, HelmetIcon: 10077, ClothesIcon: 6137, TrousersIcon: 7089, WeaponLeftIcon: 8397, WeaponLeftType: 19, MountIcon: 14009}},
-			{"女·长弓披风", renderer.PaperDollSpec{Sex: 1, ClothesIcon: 6044, TrousersIcon: 7049, ShoulderIcon: 4027, BackIcon: 5001, WeaponLeftIcon: 8652, WeaponLeftType: 23}},
-		}
-		for i, sc := range specs {
-			col := i % 3
-			row := i / 3
-			cx := float64(54 + col*106)
-			cy := float64(190 + row*220)
-			vector.DrawFilledRect(buf, float32(cx-46), float32(cy-120), 92, 160, color.RGBA{40, 56, 82, 255}, false)
-			vector.StrokeRect(buf, float32(cx-46), float32(cy-120), 92, 160, 1, color.RGBA{185, 155, 85, 255}, false)
-			if sp, err := renderer.NewPaperDollSprite(res, sc.spec); err == nil && sp != nil {
-				sp.Draw(buf, cx, cy, false)
-			}
-			fb.DrawCentered(buf, sc.label, cx, cy+16, 10, color.RGBA{255, 232, 150, 255}, color.RGBA{0, 0, 0, 255})
-		}
-		fb.DrawCentered(buf, "官方纸娃娃 1:1 换装实测 (GameSprite.java)", LogicalWidth/2, 22, 12, color.RGBA{255, 240, 180, 255}, color.RGBA{0, 0, 0, 255})
-		screen.Clear()
-		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Scale(2, 2)
-		op.Filter = ebiten.FilterNearest
-		screen.DrawImage(buf, op)
-		fb.FlushHiDPI(screen)
-		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_paperdoll.png"))
-
-	case 1:
-		// Equip full real gear (圣诞帽/圣诞衣/圣诞裤/萍踪护肩/侠义披风/百炼银龙剑/白狼) -> 2.ui!
+		// Equip real gear including 百炼银龙剑 (5★, 3 gems), 圣诞套, 萍踪护肩, 侠义披风, 白狼坐骑
 		for _, id := range []int{2056, 747, 748, 749, 2017, 13510, 31000, 9002, 9004, 9006, 11648, 14003} {
-			ch := g.app.srv.ActiveCharacter()
+			ch := srv.ActiveCharacter()
 			for idx, it := range ch.Inventory {
 				if it.ID == id {
-					g.app.srv.EquipBagItem(idx)
+					srv.EquipBagItem(idx)
 					break
 				}
+			}
+		}
+		// Enchant one bag weapon (虎啸长刀 20711) so detail view shows real green enchant + red unmet req + equipped comparison!
+		ch := srv.ActiveCharacter()
+		for idx, it := range ch.Inventory {
+			if it.ID == 20711 {
+				srv.EnchantBagItems([]int{idx})
+				break
 			}
 		}
 		ws.SyncFromServer()
 		ws.bagTopTab = 0
 		ws.bagInStorage = false
+		ws.bagInspect = true // show official star/gem badges (common/28.png)!
 		ws.bagSelIdx = 0
 		ws.openOverlayTab(overlayBag, 0)
 		g.app.Draw(screen)
-		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_bag_equip.png"))
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_bag_equip.png"))
 
-	case 2:
-		// Open 15.ui rich detail card for equipped 百炼银龙剑 (slot 8)
-		ch := g.app.srv.ActiveCharacter()
-		if eq, ok := ch.Equipped[8]; ok {
-			rich := server.FormatRichItemDesc(eq, g.app.srv.Content().GetItemDef(eq.ID))
-			ws.pushDetailWindow("已穿戴装备", rich, []string{"卸下装备", "关闭"}, []func(){nil, nil})
+	case 1:
+		// 2.ui 移动仓库 1..9 dropdown menu (16.ui)
+		ws.bagInspect = false
+		ws.rebuildOverlayBtns()
+		ch := srv.ActiveCharacter()
+		opts := make([]string, 0, 10)
+		cbs := make([]func(), 0, 10)
+		for p := 1; p <= 9; p++ {
+			opts = append(opts, fmt.Sprintf("移动仓库%d (%d)", p, len(ch.StoragePages[p])))
+			cbs = append(cbs, nil)
 		}
+		opts = append(opts, "返回背包")
+		cbs = append(cbs, nil)
+		ws.pushChoiceMenu(opts, cbs)
 		g.app.Draw(screen)
-		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_item_detail_15.png"))
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_bag_storage_menu.png"))
 		ws.popups = nil
 
-	case 3:
-		// Switch 2.ui to 分解 tab (official 67.ui embedded!)
+	case 2:
+		// 2.ui + 67.ui 分解 tab with 3 real queued items & bag dark masks!
 		ws.bagTopTab = 2
+		ws.bagDecomposeQueue = nil
+		ch := srv.ActiveCharacter()
+		for idx, it := range ch.Inventory {
+			if server.IsEquippableType(it.Type) && len(ws.bagDecomposeQueue) < 3 {
+				ws.bagDecomposeQueue = append(ws.bagDecomposeQueue, idx)
+			}
+		}
 		ws.rebuildOverlayBtns()
 		g.app.Draw(screen)
-		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_bag_decompose_67.png"))
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_bag_decompose_queue.png"))
+
+	case 3:
+		// 2.ui + 67.ui 摆摊 tab with 普通摆摊 dropdown + 2 listed items
+		ws.bagTopTab = 1
+		ws.bagStallQueue = []int{0, 1}
+		ws.rebuildOverlayBtns()
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_bag_stall.png"))
 
 	case 4:
-		// Open real 42.ui NPC shop (Shop 202 补给商人)
+		// 15.ui rich item detail for enchanted 虎啸长刀 (with red unmet req + green enchant + equipped comparison!)
 		ws.bagTopTab = 0
-		ws.activeShopID = 202
-		ws.shopSubTab = 0
-		ws.openOverlayTab(overlayShop, 0)
+		ws.rebuildOverlayBtns()
+		ch := srv.ActiveCharacter()
+		for _, it := range ch.Inventory {
+			if it.ID == 20711 {
+				comp, compDef := ws.equippedCompareForItem(ch, it)
+				rich := server.FormatItemDescForChar(it, srv.Content().GetItemDef(it.ID), ch, comp, compDef)
+				ws.pushDetailWindow("物品详情", rich, []string{"装备", "关闭"}, []func(){nil, nil})
+				break
+			}
+		}
 		g.app.Draw(screen)
-		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_shop_42.png"))
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_detail_compare_15.png"))
+		ws.popups = nil
 
 	case 5:
-		// Open real 201.ui World Mall (神兵装备)
+		// 42.ui World Mall (shopID=4) selecting non-stackable equipment (百炼银龙剑) -> live try-on sprite (4228) + ONLY 购买 button!
+		ws.activeShopID = 4
 		ws.shopSubTab = 0
-		ws.openOverlayTab(overlayShop, 1)
+		ws.pageIdx = 0
+		ws.overlaySel = 0
+		ws.openOverlayTab(overlayShop, 0)
 		g.app.Draw(screen)
-		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_mall_201.png"))
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_shop42_equip_tryon.png"))
+
+	case 6:
+		// 42.ui World Mall page 2 selecting stackable consumable (活力药草) -> no try-on, shows 买99个/买30个/买1个!
+		ws.activeShopID = 4
+		ws.shopSubTab = 0
+		ws.pageIdx = 1
+		ws.overlaySel = 3 // 活力药草 (index 15 = page 1 idx 3)
+		ws.rebuildOverlayBtns()
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_shop42_stackable.png"))
+
+	case 7:
+		// 42.ui 出售 tab selecting stackable 活力药草 -> shows 出售全部 / 出售!
+		ws.shopSubTab = 1
+		ws.pageIdx = 0
+		ws.overlaySel = 0
+		ws.rebuildOverlayBtns()
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_shop42_sell.png"))
 		g.done = true
 		return
 	}
@@ -170,7 +192,7 @@ func TestCaptureModule2Visuals(t *testing.T) {
 	app.screen = screenWorld
 
 	ebiten.SetWindowSize(LogicalWidth*2, LogicalHeight*2)
-	ebiten.SetWindowTitle("Module 2 Visual Capture")
+	ebiten.SetWindowTitle("Module 2 1:1 Visual Proof")
 	if err := ebiten.RunGame(&m2CaptureGame{app: app, outDir: outDir}); err != nil {
 		t.Fatalf("capture game err: %v", err)
 	}

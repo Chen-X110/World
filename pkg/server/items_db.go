@@ -54,6 +54,7 @@ type ShopRowDef struct {
 	ItemID   int    `json:"itemId"`
 	Money    [3]int `json:"money"` // [gold, silver, coins]
 	Discount int    `json:"discount"`
+	HotType  int    `json:"hotType"` // 1=热卖 (ev=4230), 2=新品 (ev=4231)
 }
 
 // ShopDef represents an official NPC/system shop loaded from bundle/shops/*.json.
@@ -363,8 +364,15 @@ func BagItemFromDef(def *ItemDef, count int) BagItem {
 	}
 }
 
-// FormatRichItemDesc formats official WorldOL /cRRGGBB.../p item description (1:1 with Item.getDesc).
+// FormatRichItemDesc formats official WorldOL /cRRGGBB.../p item description without character context.
 func FormatRichItemDesc(it BagItem, def *ItemDef) string {
+	return FormatItemDescForChar(it, def, nil, nil, nil)
+}
+
+// FormatItemDescForChar translates com.hz.core.Item.getDesc(Player) (Item.java:2050-2320) 1:1:
+// includes star rating, bind status, weapon/armor stats, green power lines, bind-activated lines,
+// enchant lines, red-highlighted unmet requirements, durability, price, and equipped comparison!
+func FormatItemDescForChar(it BagItem, def *ItemDef, ch *Character, eqComp *BagItem, eqCompDef *ItemDef) string {
 	var b strings.Builder
 	grade := it.Grade
 	t := it.Type
@@ -372,46 +380,141 @@ func FormatRichItemDesc(it BagItem, def *ItemDef) string {
 		grade = def.Grade
 		t = def.Type
 	}
-	b.WriteString(fmt.Sprintf("/c%s%s/p", GradeColorHex(grade), it.Name))
+	nameStr := it.Name
+	if it.Star > 0 {
+		nameStr = fmt.Sprintf("%s +%d★", nameStr, it.Star)
+	}
+	b.WriteString(fmt.Sprintf("/c%s%s/p", GradeColorHex(grade), nameStr))
 	if it.Count > 1 {
 		b.WriteString(fmt.Sprintf("  x%d", it.Count))
 	}
 	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("类型: %s    品质: /c%s%s/p\n", ItemTypeName(t), GradeColorHex(grade), GradeName(grade)))
+
+	// Line 2: Bind status + item type + rarity grade (Item.java:2068-2082)
+	bindStr := "未绑定"
+	if def != nil && def.AutoBinding != 0 {
+		bindStr = "自动绑定"
+	} else if it.Binded {
+		bindStr = "已绑定"
+	}
+	b.WriteString(fmt.Sprintf("%s    %s", bindStr, ItemTypeName(t)))
+	if IsEquippableType(t) {
+		b.WriteString(fmt.Sprintf("    /c%s%s/p", GradeColorHex(grade), GradeName(grade)))
+	}
+	b.WriteString("\n")
 
 	if def != nil {
-		if def.ReqLv > 0 {
-			b.WriteString(fmt.Sprintf("需求等级: /cFFFF00Lv.%d/p\n", def.ReqLv))
-		}
+		// Weapon core attack (Item.java:2091-2104)
 		if def.AtkMax > 0 {
-			b.WriteString(fmt.Sprintf("攻击力: /c00FF00%d ~ %d/p\n", def.AtkMin, def.AtkMax))
+			b.WriteString(fmt.Sprintf("攻击力: %d~%d\n", def.AtkMin, def.AtkMax))
 		}
+		// Primary power lines (green, Item.java:2105-2116)
+		for _, pv := range [][2]int{{def.Power1, def.PowerValue1}, {def.Power2, def.PowerValue2}, {def.Power3, def.PowerValue3}} {
+			if pv[0] > 0 && pv[1] != 0 {
+				clr := "00FF00"
+				if pv[0] == 121 || pv[0] == 131 {
+					clr = "A0A0A0"
+				}
+				b.WriteString(fmt.Sprintf("/c%s%s/p\n", clr, formatPowerLine(pv[0], pv[1])))
+			}
+		}
+		// Bind power lines (Item.java:2118-2152)
+		isBound := it.Binded || def.AutoBinding != 0
+		for _, pv := range [][2]int{{def.BindPower1, def.BindPowerVal1}, {def.BindPower2, def.BindPowerVal2}} {
+			if pv[0] > 0 && pv[1] != 0 {
+				if isBound {
+					b.WriteString(fmt.Sprintf("/c00FF00%s(已激活)/p\n", formatPowerLine(pv[0], pv[1])))
+				} else {
+					b.WriteString(fmt.Sprintf("/c999999%s(绑定激活)/p\n", formatPowerLine(pv[0], pv[1])))
+				}
+			}
+		}
+		// Enchant line (Item.java:2158-2160)
+		if it.EnchantPower > 0 && it.EnchantValue != 0 {
+			b.WriteString(fmt.Sprintf("/c00FF00附魔: %s/p\n", formatPowerLine(it.EnchantPower, it.EnchantValue)))
+		}
+		// Gem slots
+		if it.GemCount > 0 {
+			b.WriteString(fmt.Sprintf("/c42ADF8已镶嵌宝石: %d 颗/p\n", it.GemCount))
+		}
+		// Skill desc (yellow, Item.java:2164-2166)
+		if def.SkillDesc != "" {
+			b.WriteString(fmt.Sprintf("/cFFFF00%s/p\n", def.SkillDesc))
+		}
+		// Armor defenses (Item.java:2167-2192)
 		if def.DefStr > 0 || def.DefAgi > 0 || def.DefMag > 0 {
-			b.WriteString(fmt.Sprintf("劈砍防:%d  穿刺防:%d  魔法防:%d\n", def.DefStr, def.DefAgi, def.DefMag))
+			var defs []string
+			if def.DefStr > 0 {
+				defs = append(defs, fmt.Sprintf("劈砍%d", def.DefStr))
+			}
+			if def.DefAgi > 0 {
+				defs = append(defs, fmt.Sprintf("穿刺%d", def.DefAgi))
+			}
+			if def.DefMag > 0 {
+				defs = append(defs, fmt.Sprintf("魔法%d", def.DefMag))
+			}
+			b.WriteString("护甲: " + strings.Join(defs, "  ") + "\n")
 		}
+		// Requirements with exact red highlight when unmet (Item.java:2193-2290)
+		var reqs []string
+		fmtReq := func(lbl string, req, have int) {
+			if req <= 0 {
+				return
+			}
+			txt := fmt.Sprintf("%s%d", lbl, req)
+			if ch != nil && have < req {
+				txt = fmt.Sprintf("/cFF3030%s/p", txt)
+			}
+			reqs = append(reqs, txt)
+		}
+		lv, strV, conV, agiV, intV := 0, 0, 0, 0, 0
+		if ch != nil {
+			lv, strV, conV, agiV, intV = ch.Level, ch.Str, ch.Con, ch.Agi, ch.Int
+		}
+		fmtReq("等级", def.ReqLv, lv)
+		fmtReq("力量", def.ReqStr, strV)
+		fmtReq("体质", def.ReqCon, conV)
+		fmtReq("敏捷", def.ReqAgi, agiV)
+		fmtReq("智力", def.ReqIlt, intV)
+		if len(reqs) > 0 {
+			b.WriteString("需要: " + strings.Join(reqs, " ") + "\n")
+		}
+		// Durability (Item.java:2306-2313)
 		if def.DurMax > 0 {
 			b.WriteString(fmt.Sprintf("耐久度: %d/%d\n", def.DurMax, def.DurMax))
 		}
-		if def.Power1 > 0 && def.PowerValue1 != 0 {
-			b.WriteString(fmt.Sprintf("/c00FF00%s/p\n", formatPowerLine(def.Power1, def.PowerValue1)))
-		}
-		if def.Power2 > 0 && def.PowerValue2 != 0 {
-			b.WriteString(fmt.Sprintf("/c00FF00%s/p\n", formatPowerLine(def.Power2, def.PowerValue2)))
-		}
-		if def.Power3 > 0 && def.PowerValue3 != 0 {
-			b.WriteString(fmt.Sprintf("/c00FF00%s/p\n", formatPowerLine(def.Power3, def.PowerValue3)))
-		}
-		if def.SkillDesc != "" {
-			b.WriteString(fmt.Sprintf("/c42ADF8附带技能: %s/p\n", def.SkillDesc))
+		if def.ItemSet > 0 {
+			b.WriteString(fmt.Sprintf("/c74E3FF套装编号 #%d (穿齐2件激活套装光框)/p\n", def.ItemSet))
 		}
 		if def.Info != "" && def.Info != "0" {
 			b.WriteString(def.Info + "\n")
 		}
 		if def.Price > 0 {
-			b.WriteString(fmt.Sprintf("出售价格: /cFFD700%d 铜币/p", def.Price))
+			b.WriteString(fmt.Sprintf("价格: /cFFD700%d 铜币/p\n", def.Price))
 		}
 	} else if it.Desc != "" {
-		b.WriteString(it.Desc)
+		b.WriteString(it.Desc + "\n")
+	}
+
+	// Equipped item comparison block (official Item.getCompareInfo spirit!)
+	if eqComp != nil && eqCompDef != nil && def != nil && eqComp.ID != it.ID {
+		b.WriteString(fmt.Sprintf("\n/cFFD860--- 对比身上 [%s] ---/p\n", eqComp.Name))
+		diffLine := func(lbl string, newV, oldV int) {
+			d := newV - oldV
+			if d == 0 {
+				return
+			}
+			if d > 0 {
+				b.WriteString(fmt.Sprintf("%s: /c00FF00+%d/p  ", lbl, d))
+			} else {
+				b.WriteString(fmt.Sprintf("%s: /cFF3030%d/p  ", lbl, d))
+			}
+		}
+		diffLine("攻下限", def.AtkMin, eqCompDef.AtkMin)
+		diffLine("攻上限", def.AtkMax, eqCompDef.AtkMax)
+		diffLine("劈砍防", def.DefStr, eqCompDef.DefStr)
+		diffLine("穿刺防", def.DefAgi, eqCompDef.DefAgi)
+		diffLine("魔法防", def.DefMag, eqCompDef.DefMag)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -655,8 +758,65 @@ func (db *ContentDB) GetShop(shopID int) *ShopDef {
 	return nil
 }
 
-// MallItems returns curated real items from reference305/items.json for the 201.ui Mall tabs:
-// tab 0=热销装备, 1=坐骑时装, 2=消耗补给, 3=稀有宝石.
+// WorldMallRows returns authentic World Mall (shopID=4, 42.ui) items from reference305/items.json
+// with official hotType (1=热卖, 2=新品) and gold/silver/coins pricing.
+func (db *ContentDB) WorldMallRows() []ShopRowDef {
+	if db == nil {
+		return nil
+	}
+	type mallEntry struct {
+		id  int
+		hot int
+	}
+	curated := []mallEntry{
+		{2056, 1},  // 百炼银龙剑 (热卖)
+		{31000, 1}, // 白狼坐骑 (热卖)
+		{31001, 2}, // 猛虎坐骑 (新品)
+		{31002, 2}, // 雷麒麟 (新品)
+		{747, 1},   // 圣诞衣服
+		{748, 0},   // 圣诞长裤
+		{749, 0},   // 圣诞帽
+		{20411, 0}, // 琅琊古剑
+		{20711, 1}, // 虎啸长刀
+		{20003, 0}, // 宽宏之杖
+		{20512, 0}, // 击天长弓
+		{20811, 0}, // 赤尾长枪
+		{15000, 2}, // 黎明组织时装
+		{13510, 0}, // 侠义披风
+		{13512, 0}, // 冰雪披风
+		{22, 1},    // 活力药草 (可堆叠 -> 买99/买30/买1!)
+		{21, 0},    // 治疗药水
+		{351, 0},   // 法力药水
+		{40003, 1}, // 传送石
+		{40021, 1}, // 装备强化卷
+		{390, 0},   // 力量宝石
+		{391, 0},   // 智力宝石
+		{392, 0},   // 敏捷宝石
+		{3192, 2},  // 战士秘卷
+	}
+	out := make([]ShopRowDef, 0, len(curated))
+	for _, m := range curated {
+		def := db.Items[m.id]
+		if def == nil {
+			continue
+		}
+		goldPrice := max(10, def.Price/20)
+		if def.Grade >= 3 {
+			goldPrice = max(50, def.Price/10)
+		}
+		if def.StackNum > 1 {
+			goldPrice = max(5, def.Price/50)
+		}
+		out = append(out, ShopRowDef{
+			ItemID:  m.id,
+			Money:   [3]int{goldPrice, 0, 0},
+			HotType: m.hot,
+		})
+	}
+	return out
+}
+
+// MallItems returns curated real items from reference305/items.json by category tab.
 func (db *ContentDB) MallItems(tab int) []ShopRowDef {
 	if db == nil {
 		return nil
