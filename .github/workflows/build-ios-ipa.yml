@@ -43,9 +43,16 @@ jobs:
           set -euo pipefail
           URL="$INPUT_URL"
           if [ -z "$URL" ]; then
+            # assets-v1 is a prerelease, so /releases/latest skips it. Fetch by exact tag first,
+            # then fall back to the first release with the asset attached.
             URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$REPO/releases/latest" \
-              | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next((a["browser_download_url"] for a in d.get("assets",[]) if a["name"]=="assets_pack.zip"),""))' || true)
+              "https://api.github.com/repos/$REPO/releases/tags/assets-v1" \
+              | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next((a["browser_download_url"] for a in d.get("assets",[]) if a["name"]=="assets_pack.zip"),""))' 2>/dev/null || true)
+          fi
+          if [ -z "$URL" ]; then
+            URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$REPO/releases" \
+              | python3 -c 'import sys,json; ds=json.load(sys.stdin); print(next((a["browser_download_url"] for d in ds for a in d.get("assets",[]) if a["name"]=="assets_pack.zip"),""))' 2>/dev/null || true)
           fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           if [ -n "$URL" ]; then echo "Using assets zip: $URL"; else echo "No Release zip; using repo assets_pack"; fi
