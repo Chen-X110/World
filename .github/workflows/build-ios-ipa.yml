@@ -61,12 +61,17 @@ jobs:
         if: steps.assets.outputs.url != ''
         env:
           ASSETS_URL: ${{ steps.assets.outputs.url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          curl -L --fail --retry 3 -o assets_pack.zip "$ASSETS_URL"
+          # Private-repo release assets need an Authorization header AND the octet-stream accept type.
+          curl -L --fail --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/octet-stream" \
+            -o assets_pack.zip "$ASSETS_URL"
           rm -rf assets_pack
           unzip -q assets_pack.zip -d .
-          find assets_pack -type f | wc -l
+          echo "downloaded assets files: $(find assets_pack -type f | wc -l)"
 
       - name: Ensure Go dependencies & install ebitenmobile
         run: |
