@@ -67,6 +67,8 @@ type UINode struct {
 	Tag       string
 	TagIdx    int
 	Clickable bool
+	ScrollY   int // vertical scroll offset for layoutV containers
+	ContentH  int // total layoutV content height (for scrollbar & clamping)
 
 	Children []*UINode
 }
@@ -436,16 +438,20 @@ func layoutNode(n *UINode) {
 				maxH = ch
 			}
 		}
-	case 2: // Vertical layout (layoutV)
-		curY := int(n.VmData[9])
+	case 2: // Vertical layout (layoutV) with auto-sizing (GContainer.java:405-431) & real scrolling!
 		vGap := int(n.LayoutData[2])
-		innerW := int(n.VmData[4] - n.VmData[8] - n.VmData[10])
-		maxBottom := int(n.VmData[5] - n.VmData[11])
+		topPad := int(n.VmData[9])
+		botPad := int(n.VmData[11])
+		leftPad := int(n.VmData[8])
+		rightPad := int(n.VmData[10])
+		innerW := int(n.VmData[4]) - leftPad - rightPad
+		curY := topPad
+		maxChildW := 0
+		visCount := 0
 		for _, c := range n.Children {
 			if c == nil || c.NoLayout || !c.Visible {
 				continue
 			}
-			c.OutView = false
 			if isContainerNode(c) {
 				layoutNode(c)
 			}
@@ -454,13 +460,55 @@ func layoutNode(n *UINode) {
 				cw = innerW
 			}
 			ch := perfectH(c)
-			c.VmData[2] = n.VmData[8]
-			c.VmData[3] = int32(curY)
+			c.VmData[2] = int32(leftPad)
+			c.VmData[3] = int32(curY - n.ScrollY)
 			c.VmData[4] = int32(cw)
 			c.VmData[5] = int32(ch)
-			if maxBottom > 0 && curY+ch > maxBottom+2 {
-				c.OutView = true
+			curY += ch + vGap
+			if cw > maxChildW {
+				maxChildW = cw
 			}
+			visCount++
+		}
+		totalH := topPad + botPad
+		if visCount > 0 {
+			totalH = curY - vGap + botPad
+		}
+		n.ContentH = totalH
+		// Auto-size container when initial width or height is 0 (14.ui / 15.ui / 16.ui / 46.ui!)
+		if n.VmData[4] <= 0 && maxChildW > 0 {
+			w := leftPad + maxChildW + rightPad
+			if int(n.VmData[12]) > 0 && w > int(n.VmData[12]) {
+				w = int(n.VmData[12])
+			}
+			n.VmData[4] = int32(w)
+		}
+		if n.VmData[5] <= 0 && totalH > 0 {
+			h := totalH
+			if int(n.VmData[14]) > 0 && h > int(n.VmData[14]) {
+				h = int(n.VmData[14])
+			}
+			n.VmData[5] = int32(h)
+		}
+		// Clamp ScrollY and flag out-of-view rows cleanly
+		viewH := int(n.VmData[5]) - topPad - botPad
+		maxScroll := max(0, totalH-int(n.VmData[5]))
+		if n.ScrollY < 0 {
+			n.ScrollY = 0
+		}
+		if n.ScrollY > maxScroll {
+			n.ScrollY = maxScroll
+		}
+		// Re-apply clamped ScrollY and visibility check
+		curY = topPad
+		for _, c := range n.Children {
+			if c == nil || c.NoLayout || !c.Visible {
+				continue
+			}
+			cy := curY - n.ScrollY
+			ch := int(c.VmData[5])
+			c.VmData[3] = int32(cy)
+			c.OutView = (viewH > 0 && (cy < topPad-2 || cy+ch > int(n.VmData[5])-botPad+2))
 			curY += ch + vGap
 		}
 	case 4: // Fixed rows/cols Grid (layoutG)
@@ -833,26 +881,23 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 			bd = bc
 		}
 		fb := GetFontBook()
-		// Clean official WorldOL inline color markup (/cRRGGBB ... /p)
-		cleanText := stripWorldColorTags(n.Text)
 		fs := 11
 		if h <= 16 {
 			fs = 9
-		} else if h >= 26 && len([]rune(cleanText)) <= 6 {
+		} else if h >= 26 && len([]rune(stripWorldColorTags(n.Text))) <= 6 {
 			fs = 12
 		}
 		if n.Type == assets.WidgetGTextArea {
-			fb.DrawWrapped(screen, cleanText, float64(x+4), float64(y+4), float64(max(24, w-8)), fs, fg)
+			fb.DrawRichWrapped(screen, n.Text, float64(x+6), float64(y+6), float64(max(24, w-12)), fs, fg)
 		} else {
+			cleanText := stripWorldColorTags(n.Text)
 			ty := float64(y + (h-fs)/2 - 1)
 			if n.TextAnchor == 3 || n.TextAnchor == 17 || n.TextAnchor == 1 || (n.TextAnchor&1) != 0 {
 				fb.DrawCentered(screen, cleanText, float64(x+w/2), ty, fs, fg, bd)
 			} else if (n.TextAnchor & 8) != 0 {
-				// RIGHT aligned
 				tw, _ := fb.Measure(cleanText, fs)
 				fb.DrawBorder(screen, cleanText, float64(x+w)-tw-3, ty, fs, fg, bd)
 			} else {
-				// LEFT aligned
 				fb.DrawBorder(screen, cleanText, float64(x+4), ty, fs, fg, bd)
 			}
 		}
@@ -862,6 +907,59 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 	for _, c := range n.Children {
 		lu.drawNode(screen, c)
 	}
+
+	// 9. Official scrollbar indicator when a vertical list overflows
+	if n.LayoutData[0] == 2 && n.ContentH > h+4 && h > 24 && w > 24 {
+		trackH := float32(h - 8)
+		ratio := float32(h) / float32(n.ContentH)
+		thumbH := max(float32(16), trackH*ratio)
+		maxScr := float32(max(1, n.ContentH-h))
+		thumbY := float32(y+4) + (trackH-thumbH)*(float32(n.ScrollY)/maxScr)
+		vector.DrawFilledRect(screen, float32(x+w-5), float32(y+4), 3, trackH, color.RGBA{22, 26, 40, 180}, false)
+		vector.DrawFilledRect(screen, float32(x+w-5), thumbY, 3, thumbH, color.RGBA{222, 186, 98, 235}, false)
+	}
+}
+
+// ScrollAt scrolls the deepest scrollable vertical list under (x, y) by deltaY pixels.
+func (lu *LiveUI) ScrollAt(x, y, deltaY int) bool {
+	if lu == nil || lu.Root == nil || deltaY == 0 {
+		return false
+	}
+	var walk func(*UINode) bool
+	walk = func(n *UINode) bool {
+		if n == nil || !n.Visible {
+			return false
+		}
+		for i := len(n.Children) - 1; i >= 0; i-- {
+			if walk(n.Children[i]) {
+				return true
+			}
+		}
+		w, h := int(n.VmData[4]), int(n.VmData[5])
+		if n.LayoutData[0] == 2 && n.ContentH > h+2 && x >= n.AbsX && x < n.AbsX+w && y >= n.AbsY && y < n.AbsY+h {
+			n.ScrollY += deltaY
+			lu.Layout()
+			return true
+		}
+		return false
+	}
+	return walk(lu.Root)
+}
+
+// CenterOnScreen centers an auto-sized modal (14.ui / 15.ui / 16.ui / 46.ui) cleanly inside 320x480.
+func (lu *LiveUI) CenterOnScreen() {
+	if lu == nil || lu.Root == nil {
+		return
+	}
+	lu.Layout()
+	w, h := int(lu.Root.VmData[4]), int(lu.Root.VmData[5])
+	if w > 0 && w < lu.ScreenW {
+		lu.Root.VmData[2] = int32((lu.ScreenW - w) / 2)
+	}
+	if h > 0 && h < lu.ScreenH {
+		lu.Root.VmData[3] = int32((lu.ScreenH - h) / 2)
+	}
+	lu.Layout()
 }
 
 func stripWorldColorTags(s string) string {

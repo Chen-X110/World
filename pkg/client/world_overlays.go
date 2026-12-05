@@ -107,6 +107,7 @@ func (w *WorldScene) closeOverlay() {
 	w.overlay = overlayNone
 	w.liveUI = nil
 	w.subUI = nil
+	w.popups = nil
 	w.activeDlg = nil
 	w.overlayBtns = nil
 	w.mapRegionIdx = -1
@@ -235,13 +236,17 @@ func (w *WorldScene) buildWorldMapSubList(reg server.WorldMapRegion) {
 			row.Tag = "wm_jump"
 			row.TagIdx = i
 			row.Clickable = true
-			if lbl := renderer.FindNodeByEvent(row, 10904); lbl != nil {
+			if lbl := renderer.FindNodeByEvent(row, 10905); lbl != nil {
 				lbl.Text = ent.Name
 				lbl.Tag = "wm_jump"
 				lbl.TagIdx = i
 				lbl.Clickable = true
-			} else {
-				row.Text = ent.Name
+			}
+			if btn := renderer.FindNodeByEvent(row, 10904); btn != nil {
+				btn.Text = "详细"
+				btn.Tag = "wm_jump"
+				btn.TagIdx = i
+				btn.Clickable = true
 			}
 			win.Children = append(win.Children, row)
 		}
@@ -1134,6 +1139,11 @@ func (w *WorldScene) buildOfficialNPCUI(ch *server.Character) {
 // UNIFIED TAP HANDLER FOR OFFICIAL LiveUI + WORLD MAP + GM
 // =========================================================================
 func (w *WorldScene) handleOverlayTap(tx, ty int) {
+	// 0. Topmost secondary popup modal (14.ui confirm / 15.ui rich detail / 16.ui choice menu)
+	if w.handleTopPopupTap(tx, ty) {
+		return
+	}
+
 	// 1. Sub-UI modal on top (e.g. 109.ui sub-map list over WorldMap)
 	if w.subUI != nil {
 		if hit := w.subUI.HitTest(tx, ty); hit != nil {
@@ -1145,11 +1155,21 @@ func (w *WorldScene) handleOverlayTap(tx, ty int) {
 			if hit.Tag == "wm_jump" && w.mapRegionIdx >= 0 && w.mapRegionIdx < len(w.srv.Content().WorldMaps) {
 				reg := w.srv.Content().WorldMaps[w.mapRegionIdx]
 				if hit.TagIdx >= 0 && hit.TagIdx < len(reg.Entries) {
-					mid := reg.Entries[hit.TagIdx].RealMapID
-					if mid > 0 && w.srv.Teleport(mid, 0, 0) == nil {
-						w.closeOverlay()
-						w.SyncFromServer()
+					ent := reg.Entries[hit.TagIdx]
+					desc := ent.Desc
+					if desc == "" {
+						desc = fmt.Sprintf("/c00FF00准备前往 %s/p", ent.Name)
 					}
+					// Exact WorldMap.java:347-359 flow: open 15.ui rich-color map description + 传送/返回!
+					w.pushDetailWindow(ent.Name, desc, []string{"传送进入", "返回"}, []func(){
+						func() {
+							if ent.RealMapID > 0 && w.srv.Teleport(ent.RealMapID, 0, 0) == nil {
+								w.closeOverlay()
+								w.SyncFromServer()
+							}
+						},
+						nil,
+					})
 				}
 				return
 			}
@@ -1234,15 +1254,51 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 		w.bagSelIdx = 0
 		w.rebuildOverlayBtns()
 	case "bag_slot":
-		if w.bagSelIdx == hit.TagIdx {
-			idx := w.overlayTab*30 + hit.TagIdx
-			if w.srv.UseBagItem(idx) {
-				w.SyncFromServer()
-			}
-		} else {
-			w.bagSelIdx = hit.TagIdx
-		}
+		w.bagSelIdx = hit.TagIdx
 		w.rebuildOverlayBtns()
+		realIdx := w.overlayTab*30 + hit.TagIdx
+		if realIdx >= 0 && realIdx < len(ch.Inventory) {
+			it := ch.Inventory[realIdx]
+			useLbl := "使用"
+			if it.Kind == "equip" {
+				useLbl = "装备"
+			}
+			// Exact official 16.ui choice menu -> 15.ui rich detail / 14.ui discard confirm!
+			w.pushChoiceMenu(
+				[]string{useLbl, "查看详情", "丢弃", "取消"},
+				[]func(){
+					func() {
+						if w.srv.UseBagItem(realIdx) {
+							w.SyncFromServer()
+						}
+						w.rebuildOverlayBtns()
+					},
+					func() {
+						desc := it.Desc
+						if desc == "" {
+							desc = "官方世界OL道具"
+						}
+						rich := fmt.Sprintf("/cFFD860%s/p  (数量: /c00FF00x%d/p)\n\n%s", it.Name, it.Count, desc)
+						w.pushDetailWindow("物品详情", rich, []string{useLbl, "关闭"}, []func(){
+							func() {
+								if w.srv.UseBagItem(realIdx) {
+									w.SyncFromServer()
+								}
+								w.rebuildOverlayBtns()
+							},
+							nil,
+						})
+					},
+					func() {
+						w.pushConfirmDialog("丢弃确认", fmt.Sprintf("确定要丢弃 /cFFFF00%s x%d/p 吗？", it.Name, it.Count), func() {
+							w.srv.DiscardBagItem(realIdx)
+							w.rebuildOverlayBtns()
+						})
+					},
+					nil,
+				},
+			)
+		}
 	case "char_tab":
 		w.overlayTab = hit.TagIdx
 		w.rebuildOverlayBtns()

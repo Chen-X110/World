@@ -70,6 +70,7 @@ type WorldScene struct {
 	wmImg        *ebiten.Image
 	liveUI       *renderer.LiveUI
 	subUI        *renderer.LiveUI
+	popups       []*popupModal
 	activeDlg    *server.NPCDialog
 	bagSelIdx    int
 	overlayBtns  []uiRectBtn
@@ -425,6 +426,22 @@ func (w *WorldScene) Update() {
 		w.playerSpr.Update()
 	}
 	w.wmTick++
+	// Mouse-wheel scrolling for official LiveUI lists (109.ui / 37.ui / 314.ui / 64.ui / 73.ui)
+	if w.overlay != overlayNone {
+		_, wy := ebiten.Wheel()
+		if wy != 0 {
+			cx, cy := ebiten.CursorPosition()
+			lx, ly := cx/2, cy/2
+			delta := int(-wy * 28)
+			if len(w.popups) > 0 {
+				w.popups[len(w.popups)-1].ui.ScrollAt(lx, ly, delta)
+			} else if w.subUI != nil {
+				w.subUI.ScrollAt(lx, ly, delta)
+			} else if w.liveUI != nil {
+				w.liveUI.ScrollAt(lx, ly, delta)
+			}
+		}
+	}
 	if w.petSpr != nil {
 		w.petSpr.Update()
 	}

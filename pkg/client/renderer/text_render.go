@@ -263,3 +263,94 @@ func (fb *FontBook) DrawWrapped(screen *ebiten.Image, s string, x, y, maxW float
 	}
 	return curY
 }
+
+// richSpan represents a colored run parsed from WorldOL PowerString markup (/cRRGGBB ... /p).
+type richSpan struct {
+	text string
+	clr  color.RGBA
+}
+
+func parseRichSpans(s string, baseClr color.RGBA) []richSpan {
+	var spans []richSpan
+	curClr := baseClr
+	start := 0
+	hexByte := func(h string) (uint8, bool) {
+		var v uint8
+		for i := 0; i < 2; i++ {
+			c := h[i]
+			var d uint8
+			switch {
+			case c >= '0' && c <= '9':
+				d = c - '0'
+			case c >= 'a' && c <= 'f':
+				d = c - 'a' + 10
+			case c >= 'A' && c <= 'F':
+				d = c - 'A' + 10
+			default:
+				return 0, false
+			}
+			v = (v << 4) | d
+		}
+		return v, true
+	}
+	for i := 0; i < len(s); {
+		if s[i] == '/' && i+1 < len(s) {
+			if s[i+1] == 'c' && i+8 <= len(s) {
+				r, ok1 := hexByte(s[i+2 : i+4])
+				g, ok2 := hexByte(s[i+4 : i+6])
+				b, ok3 := hexByte(s[i+6 : i+8])
+				if ok1 && ok2 && ok3 {
+					if i > start {
+						spans = append(spans, richSpan{text: s[start:i], clr: curClr})
+					}
+					curClr = color.RGBA{R: r, G: g, B: b, A: 255}
+					i += 8
+					start = i
+					continue
+				}
+			} else if s[i+1] == 'p' {
+				if i > start {
+					spans = append(spans, richSpan{text: s[start:i], clr: curClr})
+				}
+				curClr = baseClr
+				i += 2
+				start = i
+				continue
+			}
+		}
+		i++
+	}
+	if start < len(s) {
+		spans = append(spans, richSpan{text: s[start:], clr: curClr})
+	}
+	return spans
+}
+
+// DrawRichWrapped draws WorldOL PowerString (/cRRGGBB.../p) multi-color wrapped text!
+func (fb *FontBook) DrawRichWrapped(screen *ebiten.Image, s string, x, y, maxW float64, size int, baseClr color.RGBA) float64 {
+	if s == "" {
+		return y
+	}
+	spans := parseRichSpans(s, baseClr)
+	lineH := float64(size) + 4
+	curX := x
+	curY := y
+	for _, sp := range spans {
+		for _, r := range []rune(sp.text) {
+			if r == '\n' {
+				curX = x
+				curY += lineH
+				continue
+			}
+			ch := string(r)
+			cw, _ := fb.Measure(ch, size)
+			if curX+cw > x+maxW && curX > x {
+				curX = x
+				curY += lineH
+			}
+			fb.DrawBorder(screen, ch, curX, curY, size, sp.clr, color.RGBA{0, 0, 0, 210})
+			curX += cw
+		}
+	}
+	return curY + lineH
+}

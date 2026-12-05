@@ -572,6 +572,14 @@ func (a *App) Draw(hiScreen *ebiten.Image) {
 		op2.Filter = ebiten.FilterNearest
 		hiScreen.DrawImage(a.overlayBuf, op2)
 		fb.FlushHiDPI(hiScreen)
+
+		// Pass 3: secondary official popup modals (14.ui / 15.ui / 16.ui) above overlay text!
+		if a.world.HasPopups() {
+			a.overlayBuf.Clear()
+			a.world.DrawPopups(a.overlayBuf)
+			hiScreen.DrawImage(a.overlayBuf, op2)
+			fb.FlushHiDPI(hiScreen)
+		}
 	}
 }
 
