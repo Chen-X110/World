@@ -36,6 +36,7 @@ type NPCDef struct {
 	Welcome      string         `json:"welcome"`
 	TalkDetail   string         `json:"talkDetail"`
 	Topic        string         `json:"topic"`
+	Status       int            `json:"status"`
 	Direction    int            `json:"direction"`
 	X            int            `json:"x"`
 	Y            int            `json:"y"`

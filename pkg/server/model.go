@@ -42,55 +42,57 @@ type ChatMessage struct {
 }
 
 type Character struct {
-	ID              int             `json:"id"`
-	Name            string          `json:"name"`
-	Race            string          `json:"race"`
-	Job             string          `json:"job"`
-	Sex             int             `json:"sex"` // 0=男(SPR 100), 1=女(SPR 300)
-	SprID           int             `json:"sprId"`
-	Level           int             `json:"level"`
-	Exp             int64           `json:"exp"`
-	MaxExp          int64           `json:"maxExp"`
-	HP              int             `json:"hp"`
-	MaxHP           int             `json:"maxHp"`
-	MP              int             `json:"mp"`
-	MaxMP           int             `json:"maxMp"`
-	Str             int             `json:"str"`
-	Con             int             `json:"con"`
-	Int             int             `json:"int"`
-	Agi             int             `json:"agi"`
-	AtkMin          int             `json:"atkMin,omitempty"`
-	AtkMax          int             `json:"atkMax,omitempty"`
-	DefStr          int             `json:"defStr,omitempty"`
-	DefAgi          int             `json:"defAgi,omitempty"`
-	DefMag          int             `json:"defMag,omitempty"`
-	CombatPower     int             `json:"combatPower,omitempty"`
-	SkillPts        int             `json:"skillPts"`
-	AttrPts         int             `json:"attrPts"`
-	Gold            int64           `json:"gold"`
-	Silver          int64           `json:"silver"`
-	Coins           int64           `json:"coins"`
-	MapID           int             `json:"mapId"`
-	GX              int             `json:"gx"`
-	GY              int             `json:"gy"`
-	Dir             int             `json:"dir"` // 0=right, 1=left, 2=down, 3=up
-	Inventory       []BagItem         `json:"inventory"`
-	Equipped        map[int]BagItem   `json:"equipped,omitempty"`     // slotPos 0..17 -> real equipped BagItem
-	Storage         []BagItem         `json:"storage,omitempty"`      // legacy page 1 storage (migrated to StoragePages[1])
-	StoragePages    map[int][]BagItem `json:"storagePages,omitempty"` // 移动仓库 1..9 (MoveWarehouse.java)
-	ShopMode        bool              `json:"shopMode,omitempty"`     // true when player stall is open
-	ShopName        string            `json:"shopName,omitempty"`     // player stall title
-	ShopType        int               `json:"shopType,omitempty"`     // 0=普通摆摊, 1=附魔摆摊
-	StallItems      []BagItem         `json:"stallItems,omitempty"`   // items listed on player's active stall
-	ActiveTitle     string            `json:"activeTitle,omitempty"`
-	PetName         string          `json:"petName,omitempty"`
-	PetSprID        int             `json:"petSprId,omitempty"`
-	PetActive       bool            `json:"petActive,omitempty"`
-	PetLevel        int             `json:"petLevel,omitempty"`
-	ClaimedMails    map[string]bool `json:"claimedMails,omitempty"`
-	ClaimedAchieves map[string]bool `json:"claimedAchieves,omitempty"`
-	SignedDays      int             `json:"signedDays,omitempty"`
-	CreatedAt       time.Time       `json:"createdAt"`
+	ID              int                 `json:"id"`
+	Name            string              `json:"name"`
+	Race            string              `json:"race"`
+	Job             string              `json:"job"`
+	Sex             int                 `json:"sex"` // 0=男(SPR 100), 1=女(SPR 300)
+	SprID           int                 `json:"sprId"`
+	Level           int                 `json:"level"`
+	Exp             int64               `json:"exp"`
+	MaxExp          int64               `json:"maxExp"`
+	HP              int                 `json:"hp"`
+	MaxHP           int                 `json:"maxHp"`
+	MP              int                 `json:"mp"`
+	MaxMP           int                 `json:"maxMp"`
+	Str             int                 `json:"str"`
+	Con             int                 `json:"con"`
+	Int             int                 `json:"int"`
+	Agi             int                 `json:"agi"`
+	AtkMin          int                 `json:"atkMin,omitempty"`
+	AtkMax          int                 `json:"atkMax,omitempty"`
+	DefStr          int                 `json:"defStr,omitempty"`
+	DefAgi          int                 `json:"defAgi,omitempty"`
+	DefMag          int                 `json:"defMag,omitempty"`
+	CombatPower     int                 `json:"combatPower,omitempty"`
+	SkillPts        int                 `json:"skillPts"`
+	SkillRanks      map[string]int      `json:"skillRanks,omitempty"`
+	AttrPts         int                 `json:"attrPts"`
+	Gold            int64               `json:"gold"`
+	Silver          int64               `json:"silver"`
+	Coins           int64               `json:"coins"`
+	MapID           int                 `json:"mapId"`
+	GX              int                 `json:"gx"`
+	GY              int                 `json:"gy"`
+	Dir             int                 `json:"dir"` // 0=right, 1=left, 2=down, 3=up
+	Inventory       []BagItem           `json:"inventory"`
+	Equipped        map[int]BagItem     `json:"equipped"`               // slotPos 0..17 -> real equipped BagItem
+	Storage         []BagItem           `json:"storage,omitempty"`      // legacy page 1 storage (migrated to StoragePages[1])
+	StoragePages    map[int][]BagItem   `json:"storagePages,omitempty"` // 移动仓库 1..9 (MoveWarehouse.java)
+	ShopMode        bool                `json:"shopMode,omitempty"`     // true when player stall is open
+	ShopName        string              `json:"shopName,omitempty"`     // player stall title
+	ShopType        int                 `json:"shopType,omitempty"`     // 0=普通摆摊, 1=附魔摆摊
+	StallItems      []BagItem           `json:"stallItems,omitempty"`   // items listed on player's active stall
+	ActiveTitle     string              `json:"activeTitle,omitempty"`
+	PetName         string              `json:"petName,omitempty"`
+	PetSprID        int                 `json:"petSprId,omitempty"`
+	PetActive       bool                `json:"petActive,omitempty"`
+	PetLevel        int                 `json:"petLevel,omitempty"`
+	PetTraining     map[int]PetProgress `json:"petTraining,omitempty"`
+	ClaimedMails    map[string]bool     `json:"claimedMails,omitempty"`
+	ClaimedAchieves map[string]bool     `json:"claimedAchieves,omitempty"`
+	SignedDays      int                 `json:"signedDays,omitempty"`
+	CreatedAt       time.Time           `json:"createdAt"`
 }
 
 type AccountSave struct {

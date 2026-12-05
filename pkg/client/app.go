@@ -2,9 +2,7 @@ package client
 
 import (
 	"fmt"
-	"image"
 	"image/color"
-	"math"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -28,7 +26,9 @@ const (
 type gameScreen int
 
 const (
-	screenLogin gameScreen = iota
+	screenStartup gameScreen = iota
+	screenLogin
+	screenServerSelect
 	screenCharSelect
 	screenCharCreate
 	screenWorld
@@ -53,24 +53,43 @@ type App struct {
 	srv      *server.WorldServer
 	manifest *assets.Manifest
 	gmURL    string
+	audio    *sceneAudio
 
-	screen  gameScreen
-	loginBg *ebiten.Image
-	world   *WorldScene
+	screen       gameScreen
+	debugReturn  gameScreen
+	startupLogo  *ebiten.Image
+	startupBg    *ebiten.Image
+	startupTip   *ebiten.Image
+	startupUntil time.Time
+	loginBg      *ebiten.Image
+	world        *WorldScene
+	quit         bool
 
-	// Character select / create state
-	selCharIdx    int
-	createRaceIdx int
-	createJobIdx  int
-	createSex     int
-	createNameIdx int
-	createCityIdx int
-	previewMale   *renderer.SpritePlayer
-	previewFemale *renderer.SpritePlayer
-	screenBtns    []uiRectBtn
-	statusMsg     string
+	// Official LiveUI account screens, with a separately composited modal when open.
+	loginUI          *renderer.LiveUI
+	loginSprites     []*renderer.SpritePlayer
+	serverSelectUI   *renderer.LiveUI
+	authModal        *renderer.LiveUI
+	authConfirm      func()
+	charSelectUI     *renderer.LiveUI
+	charCreateUI     *renderer.LiveUI
+	loginAgreed      bool
+	loginServerIdx   int
+	loginServerChosen bool
+	charPage          int
+	selCharIdx       int
+	createPresetIdx  int
+	createModelIdx   int
+	createNameIdx    int
+	emptySlotSpr     *renderer.SpritePlayer
+	selectFxSpr      *renderer.SpritePlayer
+	charSlotSprs     [3]*renderer.SpritePlayer
+	createPreviewSpr *renderer.SpritePlayer
+	previewMale      *renderer.SpritePlayer
+	previewFemale    *renderer.SpritePlayer
+	statusMsg        string
 
-	// Phase 1 Resource Debugger (still accessible 1-click from Login or World HUD)
+	// Phase 1 Resource Debugger (F12 or the World HUD)
 	dbgMode     debugMode
 	dbgMapRend  *renderer.MapRenderer
 	dbgMapIDs   []int
@@ -114,8 +133,10 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 		atlas:      atlas,
 		srv:        srv,
 		gmURL:      gmURL,
-		screen:     screenLogin,
-		dbgMode:    dbgMap,
+		screen:      screenStartup,
+		audio:       newSceneAudio(loader, saveDir),
+		loginAgreed: true,
+		dbgMode:     dbgMap,
 		dbgMapRend: renderer.NewMapRenderer(res),
 		dbgUIRend:  renderer.NewUIPreviewRenderer(res, LogicalWidth, LogicalHeight-36),
 		dbgMapIDs:  []int{14, 5, 960, 1, 35, 98, 818, 100},
@@ -127,9 +148,7 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 	if m, err := loader.LoadManifest(); err == nil {
 		a.manifest = m
 	}
-	if img, err := loader.LoadPNG("common/ti.png"); err == nil {
-		a.loginBg = ebiten.NewImageFromImage(img)
-	}
+	a.loadStartupImages()
 	a.previewMale, _ = renderer.NewSpritePlayer(res, 100)
 	a.previewFemale, _ = renderer.NewSpritePlayer(res, 300)
 
@@ -151,7 +170,7 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 		func() { a.enterCharSelect() },
 	)
 
-	a.buildLoginBtns()
+	a.buildLoginUI()
 	a.buildDebugBtns()
 	return a
 }
@@ -159,23 +178,20 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 func (a *App) enterLogin() {
 	a.screen = screenLogin
 	a.statusMsg = ""
-	a.buildLoginBtns()
+	a.buildLoginUI()
 }
 
 func (a *App) enterCharSelect() {
 	a.screen = screenCharSelect
 	a.statusMsg = ""
-	chars := a.srv.ListCharacters()
-	if a.selCharIdx >= len(chars) {
-		a.selCharIdx = 0
-	}
-	a.buildCharSelectBtns()
+	a.selCharIdx = 0
+	a.buildCharSelectUI()
 }
 
 func (a *App) enterCharCreate() {
 	a.screen = screenCharCreate
 	a.statusMsg = ""
-	a.buildCharCreateBtns()
+	a.buildCharCreateUI()
 }
 
 func (a *App) enterWorldWithChar(charID int) {
@@ -193,155 +209,13 @@ func (a *App) enterDebug() {
 		a.dbgLoadUI()
 		a.dbgLoadSPR()
 	}
+	a.debugReturn = a.screen
 	a.screen = screenDebug
 }
 
-func (a *App) buildLoginBtns() {
-	a.screenBtns = []uiRectBtn{
-		{x: 56, y: 376, w: 208, h: 42, label: "进入世界 (单机原生版)", style: 1, onTap: func() {
-			chars := a.srv.ListCharacters()
-			if len(chars) == 0 {
-				a.enterCharCreate()
-			} else {
-				a.enterCharSelect()
-			}
-		}},
-		{x: 56, y: 428, w: 208, h: 34, label: "资源调试器 (地图 / UI / SPR)", style: 2, onTap: func() {
-			a.enterDebug()
-		}},
-	}
-}
-
-func (a *App) buildCharSelectBtns() {
-	chars := a.srv.ListCharacters()
-	btns := make([]uiRectBtn, 0, len(chars)+3)
-	for i, c := range chars {
-		idx := i
-		label := fmt.Sprintf("%s · Lv.%d %s %s", c.Name, c.Level, c.Race, c.Job)
-		st := 2
-		if idx == a.selCharIdx {
-			st = 0
-		}
-		btns = append(btns, uiRectBtn{
-			x: 24, y: 214 + i*42, w: 272, h: 34, label: label, style: st,
-			onTap: func() {
-				a.selCharIdx = idx
-				a.buildCharSelectBtns()
-			},
-		})
-	}
-	if len(chars) > 0 {
-		btns = append(btns, uiRectBtn{
-			x: 24, y: 404, w: 132, h: 38, label: "进入游戏", style: 1,
-			onTap: func() {
-				if a.selCharIdx >= 0 && a.selCharIdx < len(chars) {
-					a.enterWorldWithChar(chars[a.selCharIdx].ID)
-				}
-			},
-		})
-	}
-	if len(chars) < 4 {
-		btns = append(btns, uiRectBtn{
-			x: 164, y: 404, w: 132, h: 38, label: "创建新角色", style: 3,
-			onTap: func() { a.enterCharCreate() },
-		})
-	}
-	btns = append(btns, uiRectBtn{
-		x: 96, y: 454, w: 128, h: 30, label: "返回标题页", style: 2,
-		onTap: func() { a.enterLogin() },
-	})
-	a.screenBtns = btns
-}
-
-func (a *App) buildCharCreateBtns() {
-	race := server.RacePresets[a.createRaceIdx]
-	if a.createJobIdx >= len(race.Jobs) {
-		a.createJobIdx = 0
-	}
-	cities := []struct {
-		name  string
-		mapID int
-	}{
-		{"新月古镇广场", 14},
-		{"新手村", 1},
-		{"太阳城", 960},
-		{"风沙镇", 35},
-	}
-	if a.createCityIdx >= len(cities) {
-		a.createCityIdx = 0
-	}
-
-	btns := []uiRectBtn{
-		// Race selector
-		{x: 24, y: 214, w: 46, h: 28, label: "<", style: 2, onTap: func() {
-			a.createRaceIdx = (a.createRaceIdx + len(server.RacePresets) - 1) % len(server.RacePresets)
-			a.createJobIdx = 0
-			a.buildCharCreateBtns()
-		}},
-		{x: 250, y: 214, w: 46, h: 28, label: ">", style: 2, onTap: func() {
-			a.createRaceIdx = (a.createRaceIdx + 1) % len(server.RacePresets)
-			a.createJobIdx = 0
-			a.buildCharCreateBtns()
-		}},
-		// Job selector
-		{x: 24, y: 252, w: 46, h: 28, label: "<", style: 2, onTap: func() {
-			jobs := server.RacePresets[a.createRaceIdx].Jobs
-			a.createJobIdx = (a.createJobIdx + len(jobs) - 1) % len(jobs)
-			a.buildCharCreateBtns()
-		}},
-		{x: 250, y: 252, w: 46, h: 28, label: ">", style: 2, onTap: func() {
-			jobs := server.RacePresets[a.createRaceIdx].Jobs
-			a.createJobIdx = (a.createJobIdx + 1) % len(jobs)
-			a.buildCharCreateBtns()
-		}},
-		// Sex selector
-		{x: 24, y: 290, w: 132, h: 28, label: "男侠", style: boolStyle(a.createSex == 0), onTap: func() {
-			a.createSex = 0
-			a.buildCharCreateBtns()
-		}},
-		{x: 164, y: 290, w: 132, h: 28, label: "女侠", style: boolStyle(a.createSex == 1), onTap: func() {
-			a.createSex = 1
-			a.buildCharCreateBtns()
-		}},
-		// Name preset selector
-		{x: 24, y: 328, w: 46, h: 28, label: "换名", style: 0, onTap: func() {
-			a.createNameIdx = (a.createNameIdx + 1) % len(presetNames)
-			a.buildCharCreateBtns()
-		}},
-		// Start city selector
-		{x: 24, y: 366, w: 46, h: 28, label: "换城", style: 0, onTap: func() {
-			a.createCityIdx = (a.createCityIdx + 1) % len(cities)
-			a.buildCharCreateBtns()
-		}},
-		// Confirm Create & Enter World!
-		{x: 24, y: 418, w: 180, h: 38, label: "创建角色并进入世界", style: 1, onTap: func() {
-			r := server.RacePresets[a.createRaceIdx]
-			job := r.Jobs[a.createJobIdx%len(r.Jobs)]
-			name := presetNames[a.createNameIdx%len(presetNames)]
-			city := cities[a.createCityIdx%len(cities)]
-			ch, err := a.srv.CreateCharacter(name, r.Name, job, a.createSex, city.mapID)
-			if err != nil {
-				a.statusMsg = err.Error()
-				return
-			}
-			a.enterWorldWithChar(ch.ID)
-		}},
-		{x: 212, y: 418, w: 84, h: 38, label: "返回", style: 4, onTap: func() {
-			if len(a.srv.ListCharacters()) > 0 {
-				a.enterCharSelect()
-			} else {
-				a.enterLogin()
-			}
-		}},
-	}
-	a.screenBtns = btns
-}
-
-func boolStyle(active bool) int {
-	if active {
-		return 1
-	}
-	return 2
+func (a *App) leaveDebug() {
+	a.dragging = false
+	a.screen = a.debugReturn
 }
 
 // --- Phase 1 Debug Previewer Helpers ---
@@ -352,13 +226,7 @@ func (a *App) buildDebugBtns() {
 		{x: 4, y: by, w: 44, h: 24, label: "MAP", style: 2, onTap: func() { a.dbgMode = dbgMap }},
 		{x: 52, y: by, w: 36, h: 24, label: "UI", style: 2, onTap: func() { a.dbgMode = dbgUI }},
 		{x: 92, y: by, w: 40, h: 24, label: "SPR", style: 2, onTap: func() { a.dbgMode = dbgSPR }},
-		{x: 136, y: by, w: 56, h: 24, label: "回游戏", style: 1, onTap: func() {
-			if a.srv.ActiveCharacter() != nil {
-				a.screen = screenWorld
-			} else {
-				a.enterLogin()
-			}
-		}},
+		{x: 136, y: by, w: 56, h: 24, label: "回游戏", style: 1, onTap: a.leaveDebug},
 		{x: 196, y: by, w: 28, h: 24, label: "<", style: 2, onTap: a.dbgStepPrev},
 		{x: 228, y: by, w: 28, h: 24, label: ">", style: 2, onTap: a.dbgStepNext},
 		{x: 260, y: by, w: 56, h: 24, label: "OPT", style: 2, onTap: a.dbgToggleOpt},
@@ -450,21 +318,61 @@ func (a *App) Update() error {
 		tapped = true
 	}
 
-	switch a.screen {
-	case screenLogin, screenCharSelect, screenCharCreate:
-		if a.previewMale != nil {
-			a.previewMale.Update()
+	if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
+		if a.screen == screenDebug {
+			a.leaveDebug()
+		} else {
+			a.enterDebug()
 		}
-		if a.previewFemale != nil {
-			a.previewFemale.Update()
+	}
+	if a.authModal != nil && a.screen != screenDebug {
+		a.updateAuthModal(tapped, tapX, tapY)
+		tapped = false
+		if a.quit {
+			return ebiten.Termination
+		}
+		a.updateSceneAudio(false)
+		return nil
+	}
+
+	switch a.screen {
+	case screenStartup:
+		a.updateStartup(tapped || inpututil.IsKeyJustPressed(ebiten.KeyEnter))
+
+	case screenLogin:
+		for _, sprite := range a.loginSprites {
+			sprite.Update()
 		}
 		if tapped {
-			for _, b := range a.screenBtns {
-				if b.hit(tapX, tapY) {
-					b.onTap()
-					break
-				}
+			a.handleLoginTap(tapX, tapY)
+		}
+
+	case screenServerSelect:
+		if tapped {
+			a.handleServerSelectTap(tapX, tapY)
+		} else if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+			a.enterLogin()
+		}
+
+	case screenCharSelect:
+		if a.selectFxSpr != nil {
+			a.selectFxSpr.Update()
+		}
+		for _, sp := range a.charSlotSprs {
+			if sp != nil {
+				sp.Update()
 			}
+		}
+		if tapped {
+			a.handleCharSelectTap(tapX, tapY)
+		}
+
+	case screenCharCreate:
+		if a.createPreviewSpr != nil {
+			a.createPreviewSpr.Update()
+		}
+		if tapped {
+			a.handleCharCreateTap(tapX, tapY)
 		}
 
 	case screenWorld:
@@ -476,6 +384,7 @@ func (a *App) Update() error {
 	case screenDebug:
 		a.updateDebug(tapped, tapX, tapY, justTouches)
 	}
+	a.updateSceneAudio(tapped)
 	return nil
 }
 
@@ -540,14 +449,18 @@ func (a *App) Draw(hiScreen *ebiten.Image) {
 	fb.BeginHiDPI(HiDPIScale)
 	defer fb.EndHiDPI()
 
-	a.pixelBuf.Fill(color.RGBA{12, 16, 28, 255})
+	a.pixelBuf.Fill(color.RGBA{0, 0, 0, 255})
 	switch a.screen {
+	case screenStartup:
+		a.drawStartup(a.pixelBuf)
 	case screenLogin:
-		a.drawLoginScreen(a.pixelBuf)
+		a.drawOfficialLoginScreen(a.pixelBuf)
+	case screenServerSelect:
+		a.serverSelectUI.Draw(a.pixelBuf)
 	case screenCharSelect:
-		a.drawCharSelectScreen(a.pixelBuf)
+		a.drawOfficialCharSelectScreen(a.pixelBuf)
 	case screenCharCreate:
-		a.drawCharCreateScreen(a.pixelBuf)
+		a.drawOfficialCharCreateScreen(a.pixelBuf)
 	case screenWorld:
 		a.world.DrawBase(a.pixelBuf, ebiten.ActualFPS(), a.memMB)
 	case screenDebug:
@@ -562,6 +475,13 @@ func (a *App) Draw(hiScreen *ebiten.Image) {
 
 	// Flush Pass 1 Chinese text directly at crisp native 2x HiDPI!
 	fb.FlushHiDPI(hiScreen)
+
+	if a.authModal != nil && a.screen != screenDebug {
+		a.overlayBuf.Fill(color.RGBA{A: 128})
+		a.authModal.Draw(a.overlayBuf)
+		hiScreen.DrawImage(a.overlayBuf, op)
+		fb.FlushHiDPI(hiScreen)
+	}
 
 	// Pass 2: if a WorldScene modal overlay is open, composite cleanly ABOVE world labels!
 	if a.screen == screenWorld && a.world.HasOverlay() {
@@ -580,99 +500,6 @@ func (a *App) Draw(hiScreen *ebiten.Image) {
 			hiScreen.DrawImage(a.overlayBuf, op2)
 			fb.FlushHiDPI(hiScreen)
 		}
-	}
-}
-
-func (a *App) drawBackdrop(screen *ebiten.Image) {
-	if a.loginBg != nil {
-		b := a.loginBg.Bounds()
-		scale := math.Max(float64(LogicalWidth)/float64(b.Dx()), float64(LogicalHeight)/float64(b.Dy()))
-		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Scale(scale, scale)
-		op.GeoM.Translate((float64(LogicalWidth)-float64(b.Dx())*scale)/2, (float64(LogicalHeight)-float64(b.Dy())*scale)/2)
-		screen.DrawImage(a.loginBg, op)
-	}
-}
-
-func (a *App) drawLoginScreen(screen *ebiten.Image) {
-	a.drawBackdrop(screen)
-	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{4, 6, 12, 95}, false)
-
-	fb := renderer.GetFontBook()
-	drawGoldPanel(screen, a.atlas, 24, 68, LogicalWidth-48, 98, "")
-	fb.DrawCentered(screen, "世 界 O L", LogicalWidth/2, 86, 28, color.RGBA{255, 226, 120, 255}, color.RGBA{30, 14, 4, 255})
-	fb.DrawCentered(screen, "原生 60FPS 单机典藏版 · 支持自由二开", LogicalWidth/2, 126, 12, color.RGBA{220, 236, 255, 255}, color.RGBA{10, 12, 20, 240})
-
-	// Info strip
-	drawGoldPanel(screen, a.atlas, 24, 478, LogicalWidth-48, 70, "")
-	r := a.srv.Rules()
-	fb.DrawCentered(screen, fmt.Sprintf("内置Go服务端就绪 · %d张地图 · %d个NPC", len(a.dbgMapIDs), a.srv.Content().TotalNPCs), LogicalWidth/2, 492, 10, color.RGBA{150, 240, 185, 255}, color.RGBA{0, 0, 0, 220})
-	fb.DrawCentered(screen, fmt.Sprintf("规则: %s (%.1fx经验)", r.ProfileName, r.ExpMultiplier), LogicalWidth/2, 510, 10, color.RGBA{255, 224, 130, 240}, color.RGBA{0, 0, 0, 220})
-	fb.DrawCentered(screen, fmt.Sprintf("FPS: %.0f | RAM: %.1fMB | GM: %s", ebiten.ActualFPS(), a.memMB, a.gmURL), LogicalWidth/2, 526, 9, color.RGBA{175, 195, 230, 220}, color.RGBA{0, 0, 0, 200})
-
-	for _, b := range a.screenBtns {
-		drawGameButton(screen, a.atlas, b)
-	}
-}
-
-func (a *App) drawCharSelectScreen(screen *ebiten.Image) {
-	a.drawBackdrop(screen)
-	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{4, 6, 12, 165}, false)
-	drawGoldPanel(screen, a.atlas, 14, 26, LogicalWidth-28, 476, "选择角色 · 单机存档")
-
-	chars := a.srv.ListCharacters()
-	fb := renderer.GetFontBook()
-	a.atlas.DrawFrameScaled(screen, 701, 48, 92, 66, 136, 126)
-	if a.selCharIdx >= 0 && a.selCharIdx < len(chars) {
-		c := chars[a.selCharIdx]
-		sp := a.previewMale
-		if c.Sex == 1 {
-			sp = a.previewFemale
-		}
-		if sp != nil {
-			sp.Draw(screen, LogicalWidth/2, 152, false)
-		}
-		fb.DrawCentered(screen, fmt.Sprintf("%s · %s", c.Name, a.srv.Content().MapDisplayName(c.MapID)), LogicalWidth/2, 174, 11, color.RGBA{255, 228, 125, 255}, color.RGBA{0, 0, 0, 230})
-	} else {
-		fb.DrawCentered(screen, "暂无角色，请点击创建", LogicalWidth/2, 122, 12, color.RGBA{200, 215, 240, 220}, color.RGBA{0, 0, 0, 200})
-	}
-
-	for _, b := range a.screenBtns {
-		drawGameButton(screen, a.atlas, b)
-	}
-}
-
-func (a *App) drawCharCreateScreen(screen *ebiten.Image) {
-	a.drawBackdrop(screen)
-	vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{4, 6, 12, 170}, false)
-	drawGoldPanel(screen, a.atlas, 14, 24, LogicalWidth-28, 460, "创建新角色")
-
-	fb := renderer.GetFontBook()
-	a.atlas.DrawFrameScaled(screen, 701, 48, 96, 62, 128, 128)
-	sp := a.previewMale
-	if a.createSex == 1 {
-		sp = a.previewFemale
-	}
-	if sp != nil {
-		sp.Draw(screen, LogicalWidth/2, 152, false)
-	}
-
-	race := server.RacePresets[a.createRaceIdx]
-	job := race.Jobs[a.createJobIdx%len(race.Jobs)]
-	name := presetNames[a.createNameIdx%len(presetNames)]
-	cityNames := []string{"新月古镇广场", "新手村", "太阳城", "风沙镇"}
-	city := cityNames[a.createCityIdx%len(cityNames)]
-
-	fb.DrawCentered(screen, "种族: "+race.Name, LogicalWidth/2, 221, 13, color.RGBA{255, 230, 140, 255}, color.RGBA{0, 0, 0, 230})
-	fb.DrawCentered(screen, "职业: "+job, LogicalWidth/2, 259, 13, color.RGBA{160, 230, 255, 255}, color.RGBA{0, 0, 0, 230})
-	fb.Draw(screen, "角色名: "+name, 82, 335, 13, color.RGBA{255, 245, 210, 255})
-	fb.Draw(screen, "出生城: "+city, 82, 373, 13, color.RGBA{150, 245, 180, 255})
-
-	if a.statusMsg != "" {
-		fb.DrawCentered(screen, a.statusMsg, LogicalWidth/2, 464, 11, color.RGBA{255, 110, 110, 255}, color.RGBA{0, 0, 0, 220})
-	}
-	for _, b := range a.screenBtns {
-		drawGameButton(screen, a.atlas, b)
 	}
 }
 
@@ -733,4 +560,3 @@ func (a *App) Layout(outsideWidth, outsideHeight int) (int, int) {
 	return LogicalWidth * HiDPIScale, LogicalHeight * HiDPIScale
 }
 
-var _ image.Image // keep image import used if needed

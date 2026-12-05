@@ -74,6 +74,15 @@ func NewSpritePlayer(res *assets.Resolver, sprID int) (*SpritePlayer, error) {
 	}, nil
 }
 
+// NewSimpleImageSprite wraps a standalone PNG (e.g. /common/300.png empty character silhouette)
+// as a SpritePlayer (1:1 with GameSprite.createSimplePngSprite).
+func NewSimpleImageSprite(img *ebiten.Image) *SpritePlayer {
+	if img == nil {
+		return nil
+	}
+	return &SpritePlayer{SimpleImg: img}
+}
+
 func (sp *SpritePlayer) AnimCount() int {
 	if sp == nil || sp.Def == nil {
 		return 0

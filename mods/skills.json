@@ -1,0 +1,19 @@
+[
+  {
+    "id": "steady-breath",
+    "name": "调息训练",
+    "description": "基础训练。记录修习等级，供后续战斗系统使用。",
+    "minLevel": 1,
+    "maxRank": 5,
+    "pointCost": 2
+  },
+  {
+    "id": "guard-drill",
+    "name": "守势训练",
+    "description": "掌握调息后可修习守势。",
+    "minLevel": 3,
+    "maxRank": 5,
+    "pointCost": 3,
+    "prerequisite": "steady-breath"
+  }
+]

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       assets_zip_url:
-        description: "Optional URL to full assets_pack.zip (leave blank to use repo assets_pack)"
+        description: "Optional URL to assets_pack.zip (blank = use Release asset or repo assets_pack)"
         required: false
         default: ""
   push:
@@ -12,10 +12,13 @@ on:
     paths-ignore:
       - "**.md"
 
+permissions:
+  contents: read
+
 jobs:
   build-ios-ipa:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,12 +32,34 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Optional full assets_pack download
-        if: ${{ inputs.assets_zip_url != '' }}
+      - name: Resolve assets_pack.zip URL
+        id: assets
+        shell: bash
+        env:
+          INPUT_URL: ${{ inputs.assets_zip_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
-          curl -L --fail -o assets_pack.zip "${{ inputs.assets_zip_url }}"
+          set -euo pipefail
+          URL="$INPUT_URL"
+          if [ -z "$URL" ]; then
+            URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$REPO/releases/latest" \
+              | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next((a["browser_download_url"] for a in d.get("assets",[]) if a["name"]=="assets_pack.zip"),""))' || true)
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          if [ -n "$URL" ]; then echo "Using assets zip: $URL"; else echo "No Release zip; using repo assets_pack"; fi
+
+      - name: Download full assets_pack
+        if: steps.assets.outputs.url != ''
+        env:
+          ASSETS_URL: ${{ steps.assets.outputs.url }}
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o assets_pack.zip "$ASSETS_URL"
           rm -rf assets_pack
           unzip -q assets_pack.zip -d .
+          find assets_pack -type f | wc -l
 
       - name: Ensure Go dependencies & install ebitenmobile
         run: |
@@ -49,7 +74,7 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Build unsigned ARM64 Release .app (for Sideloadly)
+      - name: Build unsigned ARM64 Release .app
         working-directory: ios
         run: |
           xcodebuild \
@@ -67,6 +92,7 @@ jobs:
 
       - name: Package Payload/WorldOL.app into .ipa
         run: |
+          set -euo pipefail
           mkdir -p dist/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/WorldOL.app dist/Payload/WorldOL.app
           chmod +x dist/Payload/WorldOL.app/WorldOL

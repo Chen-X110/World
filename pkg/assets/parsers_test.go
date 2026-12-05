@@ -234,8 +234,13 @@ func TestParseAll317Maps(t *testing.T) {
 	t.Logf("Parsed all %d binary .m.gz maps with 0 errors", count)
 }
 
-func TestParseAll173OfficialUI(t *testing.T) {
-	dir := filepath.Join(assetsRoot(t), "ui")
+func TestParseAllBaseUI(t *testing.T) {
+	root := assetsRoot(t)
+	manifest, err := NewLoader(root).LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "ui")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -258,10 +263,10 @@ func TestParseAll173OfficialUI(t *testing.T) {
 		count++
 		totalWidgets += u.CountWidgets()
 	}
-	if count < 170 {
-		t.Fatalf("expected >=170 .ui files, parsed %d", count)
+	if want := manifest.FilesByGroup["ui"]; want <= 0 || count != want {
+		t.Fatalf("expected %d .ui files from %s, parsed %d", want, manifest.BaseSource, count)
 	}
-	t.Logf("Parsed all %d official v37.1 .ui files (%d total widgets) with 0 errors", count, totalWidgets)
+	t.Logf("Parsed %d .ui files from %s (%d total widgets)", count, manifest.BaseSource, totalWidgets)
 }
 
 func TestParseAll317MapsJSON(t *testing.T) {

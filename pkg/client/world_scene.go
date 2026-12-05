@@ -60,9 +60,12 @@ type WorldScene struct {
 	destFxSpr   *renderer.SpritePlayer
 	path        [][2]int
 	pendingNPC  int
+	battle      *battleScene
+	battleCooldown int
 
 	dockExpanded bool
 	showPerfHUD  bool
+	weather      WeatherSystem
 	overlay      worldOverlay
 	overlayTab   int
 	overlaySel   int
@@ -294,14 +297,14 @@ func (w *WorldScene) buildHUDBtns() {
 		// Top-left pet box click -> 宠物伙伴
 		{x: 106, y: 7, w: 72, h: 42, onTap: func() { w.openOverlay(overlayPet) }},
 		// Floating gold GM pill right under portrait (matching base.apk.1.1!)
-		{x: 6, y: 50, w: 26, h: 26, onTap: func() { w.openOverlay(overlayGM) }},
+		{x: 6, y: 44, w: 24, h: 24, onTap: func() { w.openOverlay(overlayGM) }},
 		// Top-right minimap click -> 世界传送地图
 		{x: LogicalWidth - 74, y: 2, w: 72, h: 72, onTap: func() { w.openOverlayTab(overlayMap, 0) }},
 
-		// Left side official icons (日常 / 消费 / 累积)
-		{x: 2, y: 185, w: 44, h: 45, iconSet: 510, iconFrame: 28, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
-		{x: 2, y: 274, w: 44, h: 44, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
-		{x: 2, y: 322, w: 44, h: 44, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
+		// Left side official icons (日常=510[27] / 消费=510[19] / 累积=510[20], verified from common/510.fr!)
+		{x: 2, y: 196, w: 44, h: 44, iconSet: 510, iconFrame: 27, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
+		{x: 2, y: 286, w: 44, h: 44, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
+		{x: 2, y: 334, w: 44, h: 44, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
 
 		// Right side official icons (充值 / 商城 — UIAction.java:2135 doBrowseShop(4) -> 42.ui!)
 		{x: LogicalWidth - 44, y: 92, w: 44, h: 50, iconSet: 508, iconFrame: 29, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
@@ -385,6 +388,10 @@ func (w *WorldScene) setExpMult(mult float64) {
 }
 
 func (w *WorldScene) HandleTap(tx, ty int) {
+	if w.battle != nil {
+		w.handleBattleTap(tx, ty)
+		return
+	}
 	if w.overlay != overlayNone {
 		w.handleOverlayTap(tx, ty)
 		return
@@ -405,6 +412,9 @@ func (w *WorldScene) HandleTap(tx, ty int) {
 	bestNPC := -1
 	bestDist := 32.0
 	for _, n := range npcs {
+		if !isVisibleMapNPC(n) {
+			continue
+		}
 		nx := float64(n.X*assets.MapTileSize + 12)
 		ny := float64(n.Y*assets.MapTileSize + 12)
 		d := math.Hypot(worldX-nx, worldY-ny)
@@ -418,7 +428,10 @@ func (w *WorldScene) HandleTap(tx, ty int) {
 			if n.ID == bestNPC {
 				nx := float64(n.X*assets.MapTileSize + 12)
 				ny := float64(n.Y*assets.MapTileSize + 18)
-				if math.Hypot(w.playerPX-nx, w.playerPY-ny) <= 64 {
+				if n.NPCType == 1 {
+					w.pendingNPC = 0
+					w.walkToGrid(n.X, n.Y)
+				} else if math.Hypot(w.playerPX-nx, w.playerPY-ny) <= 64 {
 					w.openNPCDialog(n.ID)
 				} else {
 					w.walkToGrid(n.X, n.Y)
@@ -437,7 +450,7 @@ func (w *WorldScene) HandleTap(tx, ty int) {
 
 func (w *WorldScene) openNPCDialog(npcID int) {
 	dlg := w.srv.InteractNPC(npcID)
-	if dlg == nil {
+	if dlg == nil || dlg.NPC.NPCType == 1 {
 		return
 	}
 	w.activeDlg = dlg
@@ -459,6 +472,10 @@ func (w *WorldScene) walkToGrid(tgx, tgy int) {
 }
 
 func (w *WorldScene) Update() {
+	if w.battle != nil {
+		w.updateBattle()
+		return
+	}
 	if ch := w.srv.ActiveCharacter(); ch != nil && ch.MapID != w.curMapID {
 		w.SyncFromServer()
 	}
@@ -542,6 +559,11 @@ func (w *WorldScene) Update() {
 			}
 		}
 		moving = true
+	}
+	if w.overlay == overlayNone {
+		if w.checkBattleProximity() {
+			return
+		}
 		if len(w.path) == 0 && w.pendingNPC > 0 {
 			nid := w.pendingNPC
 			w.pendingNPC = 0
@@ -560,6 +582,10 @@ func (w *WorldScene) Update() {
 		w.playerSpr.Update()
 	}
 	w.wmTick++
+	if wch := w.srv.ActiveCharacter(); wch != nil {
+		w.weather.SyncMap(wch.MapID, w.srv.Content().MapDisplayName(wch.MapID))
+	}
+	w.weather.Update()
 	// Mouse-wheel scrolling for official LiveUI lists (109.ui / 37.ui / 314.ui / 64.ui / 73.ui)
 	if w.overlay != overlayNone {
 		_, wy := ebiten.Wheel()
@@ -597,11 +623,23 @@ func (w *WorldScene) Update() {
 	w.centerCameraOnPlayer()
 }
 
+// isVisibleMapNPC reproduces com.hz.actor.NPC.isVisible() (NPC.java:486-488: (status & 1) != 0).
+func isVisibleMapNPC(n server.NPCDef) bool {
+	if (n.Status & 1) == 0 {
+		return false
+	}
+	return !(n.Icon1 == 0 && n.Name == "" && n.Topic == "")
+}
+
 func (w *WorldScene) HasOverlay() bool { return w.overlay != overlayNone }
 
 // DrawBase renders the full-screen map, Y-sorted characters/NPCs/AI, and authentic 211.ui HUD
 // onto the 320x568 pixelBuf (text is queued for HiDPI 2x flush).
 func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) {
+	if w.battle != nil {
+		w.drawBattle(screen)
+		return
+	}
 	ch := w.srv.ActiveCharacter()
 	if ch == nil {
 		return
@@ -612,20 +650,21 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	entities := make([]renderer.WorldEntity, 0, len(npcs)+len(ais)+1)
 
 	for _, n := range npcs {
-		// Skip invisible trigger/script NPCs with no icon and no name (e.g. Map #14 id=18)
-		if n.Icon1 == 0 && n.Name == "" && n.Topic == "" {
+		// 1:1 with GameMap.drawSmallMap & NPC.isVisible(): skip inactive/hidden holiday NPCs & portals!
+		if !isVisibleMapNPC(n) {
 			continue
 		}
 		lbl := n.Name
 		if lbl == "" && n.Topic != "" {
 			lbl = n.Topic
 		}
-		// Exact PlayerLayer.java official colors: #1CFFFF cyan NPC, #FF1E14 red monster
+		// Exact GameMap.java:583-591 & NPC.java:522-524 portal condition:
+		// ONLY npcType==3 (NPC_JUMP_MAP), npcType==8 (NPC_JUMP_MAP_AREA), or (status & 32) != 0 (isJumpIcon)!
 		clr := color.RGBA{28, 255, 255, 255}
-		isPortal := n.NPCType == 3 || len(n.Jump) > 0
+		isPortal := n.NPCType == 3 || n.NPCType == 8 || (n.Status&32) != 0
 		isMonster := n.NPCType == 1
 		if isPortal {
-			clr = color.RGBA{120, 255, 200, 255}
+			clr = color.RGBA{85, 238, 255, 255}
 		} else if isMonster {
 			clr = color.RGBA{255, 45, 30, 255}
 		}
@@ -673,6 +712,13 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 		IsPlayer:      true,
 	})
 
+	if ch.PetActive && w.petSpr != nil {
+		entities = append(entities, renderer.WorldEntity{
+			PX: w.playerPX - 18, PY: w.playerPY + 6,
+			Sprite: w.petSpr, Mirror: w.playerMirr,
+		})
+	}
+
 	var dest *[2]float64
 	if len(w.path) > 0 {
 		last := w.path[len(w.path)-1]
@@ -682,6 +728,9 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 
 	// 1. FULL-SCREEN 320x568 native map + Y-sorted characters + painted minimap with common/4.png icons!
 	w.mapRender.DrawWorld(screen, w.atlas, LogicalWidth, LogicalHeight, entities, dest, w.destFxSpr, false)
+	// 1b. Official Weather.run(g) snow particles on winter/holiday maps (GameCanvas.java:971)
+	w.weather.SyncMap(ch.MapID, w.srv.Content().MapDisplayName(ch.MapID))
+	w.weather.Draw(screen)
 
 	fb := renderer.GetFontBook()
 
@@ -738,13 +787,13 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	if power <= 0 {
 		power = ch.Level*320 + ch.Str*25 + ch.Con*20 + ch.Int*25 + ch.Agi*20
 	}
-	w.atlas.DrawFrame(screen, 237, 0, 4, 64, assets.TransNone, 20)
-	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 68)
+	w.atlas.DrawFrame(screen, 237, 0, 4, 67, assets.TransNone, 20)
+	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 71)
 
-	// 2e. Floating golden circular GM button right below portrait (1:1 with MuMu base.apk.1.1!)
-	vector.DrawFilledCircle(screen, 17, 58, 11, color.RGBA{222, 188, 108, 240}, false)
-	vector.StrokeCircle(screen, 17, 58, 11, 1, color.RGBA{255, 242, 186, 255}, false)
-	fb.DrawCentered(screen, "GM", 17, 53, 8, color.RGBA{42, 24, 6, 255}, color.RGBA{255, 244, 200, 120})
+	// 2e. Floating golden circular GM button cleanly above 战斗力 (1:1 with MuMu base.apk.1.1!)
+	vector.DrawFilledCircle(screen, 17, 54, 10, color.RGBA{222, 188, 108, 240}, false)
+	vector.StrokeCircle(screen, 17, 54, 10, 1, color.RGBA{255, 242, 186, 255}, false)
+	fb.DrawCentered(screen, "GM", 17, 49, 8, color.RGBA{42, 24, 6, 255}, color.RGBA{255, 244, 200, 120})
 
 	// 3. TOP-RIGHT MINIMAP COORD BADGE (official common/1002.png pixel digits!) & CRISP MAP NAME
 	coordStr := fmt.Sprintf("%d %d", ch.GX, ch.GY)

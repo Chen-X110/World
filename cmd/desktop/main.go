@@ -26,6 +26,7 @@ func resolveDir(candidates ...string) string {
 func main() {
 	assetsFlag := flag.String("assets", "", "path to assets_pack directory")
 	modsFlag := flag.String("mods", "", "path to mods directory")
+	saveFlag := flag.String("saves", "", "path to the save directory")
 	scaleFlag := flag.Float64("scale", 1.5, "desktop window scale factor")
 	flag.Parse()
 
@@ -40,7 +41,11 @@ func main() {
 	ebiten.SetWindowTitle("世界OL · Native 60FPS (Windows 调试端)")
 	ebiten.SetTPS(60)
 
-	app := client.NewApp(assetsDir, modsDir)
+	saveDir := *saveFlag
+	if saveDir == "" {
+		saveDir = filepath.Join(filepath.Dir(assetsDir), "..", "saves")
+	}
+	app := client.NewAppWithSaveDir(assetsDir, modsDir, saveDir)
 	if err := ebiten.RunGame(app); err != nil {
 		log.Fatal(err)
 	}

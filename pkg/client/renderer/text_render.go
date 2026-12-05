@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/color"
 	"os"
+	"strings"
 	"runtime"
 	"sync"
 
@@ -328,6 +329,12 @@ func parseRichSpans(s string, baseClr color.RGBA) []richSpan {
 
 // DrawRichWrapped draws WorldOL PowerString (/cRRGGBB.../p) multi-color wrapped text!
 func (fb *FontBook) DrawRichWrapped(screen *ebiten.Image, s string, x, y, maxW float64, size int, baseClr color.RGBA) float64 {
+	return fb.DrawRichWrappedClipped(screen, s, x, y, maxW, -1e9, 1e9, size, baseClr)
+}
+
+// DrawRichWrappedClipped draws rich-colored wrapped text, only painting lines inside [clipTop, clipBot],
+// and returns the final Y coordinate (used for GTextArea vertical scrolling & scrollbar thumb sizing).
+func (fb *FontBook) DrawRichWrappedClipped(screen *ebiten.Image, s string, x, y, maxW, clipTop, clipBot float64, size int, baseClr color.RGBA) float64 {
 	if s == "" {
 		return y
 	}
@@ -348,9 +355,30 @@ func (fb *FontBook) DrawRichWrapped(screen *ebiten.Image, s string, x, y, maxW f
 				curX = x
 				curY += lineH
 			}
-			fb.DrawBorder(screen, ch, curX, curY, size, sp.clr, color.RGBA{0, 0, 0, 210})
+			if curY >= clipTop-2 && curY+float64(size) <= clipBot+2 {
+				fb.DrawBorder(screen, ch, curX, curY, size, sp.clr, color.RGBA{0, 0, 0, 210})
+			}
 			curX += cw
 		}
 	}
 	return curY + lineH
+}
+
+// DrawRichCenteredLines renders newline-separated lines horizontally centered around cx (used by 216.ui 人物状态).
+func (fb *FontBook) DrawRichCenteredLines(screen *ebiten.Image, s string, cx, y float64, size int, baseClr color.RGBA) float64 {
+	if s == "" {
+		return y
+	}
+	lineH := float64(size) + 5
+	curY := y
+	for _, line := range strings.Split(s, "\n") {
+		clean := stripWorldColorTags(line)
+		clr := baseClr
+		if cOver, ok := extractLeadingColorTag(line); ok {
+			clr = cOver
+		}
+		fb.DrawCentered(screen, clean, cx, curY, size, clr, color.RGBA{0, 0, 0, 220})
+		curY += lineH
+	}
+	return curY
 }

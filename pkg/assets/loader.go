@@ -14,14 +14,13 @@ import (
 
 // Manifest records asset extraction stats written by extract_assets.ps1.
 type Manifest struct {
-	OfficialSource  string  `json:"officialSource"`
-	BaseSource      string  `json:"baseSource"`
-	OfficialFiles   int     `json:"officialFiles"`
-	BaseAniFallback int     `json:"baseAniFallback"`
-	BaseBundleFiles int     `json:"baseBundleFiles"`
-	BaseGmFiles     int     `json:"baseGmFiles"`
-	TotalFiles      int     `json:"totalFiles"`
-	TotalSizeMB     float64 `json:"totalSizeMB"`
+	BaseSource      string         `json:"baseSource"`
+	BaseSHA256      string         `json:"baseSha256"`
+	BaseBundleFiles int            `json:"baseBundleFiles"`
+	BaseGmFiles     int            `json:"baseGmFiles"`
+	FilesByGroup    map[string]int `json:"filesByGroup"`
+	TotalFiles      int            `json:"totalFiles"`
+	TotalSizeMB     float64        `json:"totalSizeMB"`
 }
 
 // FrameRect is a single sprite slice decoded from an official WorldOL .fr file.

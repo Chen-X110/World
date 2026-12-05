@@ -136,13 +136,13 @@ func (w *WorldScene) rebuildOverlayBtns() {
 		w.buildOfficialBagUI(ch)
 
 	case overlayChar:
-		w.buildOfficialCharUI(ch)
+		w.buildCharacterProgression()
 
 	case overlayQuest:
 		w.buildOfficialQuestUI(ch)
 
 	case overlayPet:
-		w.buildOfficialPetUI(ch)
+		w.buildPetProgression(ch)
 
 	case overlayAround:
 		w.buildOfficialAroundUI(ch)
@@ -616,88 +616,6 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 }
 
 // =========================================================================
-// 3. OFFICIAL CHARACTER SCREEN (3.ui — 基本 / 属性 / 技能 / 社会)
-// =========================================================================
-func (w *WorldScene) buildOfficialCharUI(ch *server.Character) {
-	lu := w.loadOfficialUI(3, false)
-	if lu == nil {
-		return
-	}
-	if tabs := lu.Find(2); tabs != nil {
-		for i, c := range tabs.Children {
-			c.Focused = (i == w.overlayTab)
-			c.Tag = "char_tab"
-			c.TagIdx = i
-			c.Clickable = true
-		}
-	}
-	lu.SetText(52, ch.Name)
-	lu.SetText(91, fmt.Sprintf("%d级%s", ch.Level, ch.Job))
-	lu.SetText(92, w.srv.Content().MapDisplayName(ch.MapID))
-	lu.SetText(14, ch.Race)
-	lu.SetText(51, fmt.Sprintf("%d", ch.ID))
-	lu.SetText(17, "新月圣殿")
-	title := ch.ActiveTitle
-	if title == "" {
-		title = "冒险者"
-	}
-	lu.SetText(16, title)
-	if gi := lu.Find(7); gi != nil {
-		gi.Sprite = w.playerSpr
-		gi.SpriteOffY = -12
-	}
-	if b := lu.Find(8); b != nil {
-		b.BarCur, b.BarMax = ch.HP, max(1, ch.MaxHP)
-	}
-	lu.SetText(9, fmt.Sprintf("%d/%d", ch.HP, ch.MaxHP))
-	if b := lu.Find(10); b != nil {
-		b.BarCur, b.BarMax = ch.MP, max(1, ch.MaxMP)
-	}
-	lu.SetText(11, fmt.Sprintf("%d/%d", ch.MP, ch.MaxMP))
-	if b := lu.Find(12); b != nil {
-		b.BarCur, b.BarMax = int(ch.Exp), max(1, int(ch.MaxExp))
-	}
-	lu.SetText(13, fmt.Sprintf("%d/%d", ch.Exp, ch.MaxExp))
-	lu.SetText(6, fmt.Sprintf("%d", ch.AttrPts))
-
-	// Populate the 5 attribute rows (力量 ev=24, 体质 ev=25, 敏捷 ev=26, 智力 ev=27, 感知 ev=28)
-	rows := []struct {
-		ev   int32
-		key  string
-		val  int
-		derv int
-	}{
-		{24, "str", ch.Str, ch.Str * 4},
-		{25, "con", ch.Con, ch.Con * 15},
-		{26, "agi", ch.Agi, ch.Agi * 2},
-		{27, "int", ch.Int, ch.Int * 4},
-		{28, "int", ch.Int, ch.Int * 3},
-	}
-	for _, r := range rows {
-		if pn := lu.Find(r.ev); pn != nil {
-			if l41 := renderer.FindNodeByEvent(pn, 41); l41 != nil {
-				l41.Text = fmt.Sprintf("%d", r.val)
-			}
-			if l42 := renderer.FindNodeByEvent(pn, 42); l42 != nil {
-				l42.Text = fmt.Sprintf("+%d", r.derv)
-			}
-			if plus := renderer.FindNodeByEvent(pn, 18); plus != nil {
-				plus.IconImgID = 701
-				plus.IconFrame = 15
-				plus.Tag = "char_add_" + r.key
-				plus.Clickable = true
-			}
-			if minus := renderer.FindNodeByEvent(pn, 19); minus != nil {
-				minus.IconImgID = 701
-				minus.IconFrame = 14
-			}
-		}
-	}
-	lu.Layout()
-	w.liveUI = lu
-}
-
-// =========================================================================
 // 4. OFFICIAL QUEST SCREEN (37.ui — 任务 / 活动 / 晋升 / 活跃)
 // =========================================================================
 func (w *WorldScene) buildOfficialQuestUI(ch *server.Character) {
@@ -776,51 +694,6 @@ func (w *WorldScene) buildOfficialQuestUI(ch *server.Character) {
 }
 
 // =========================================================================
-// 5. OFFICIAL PET SCREEN (52.ui — 宠物 / 属性 / 装备 / 技能)
-// =========================================================================
-func (w *WorldScene) buildOfficialPetUI(ch *server.Character) {
-	lu := w.loadOfficialUI(52, false)
-	if lu == nil {
-		return
-	}
-	if tabs := lu.Find(2); tabs != nil {
-		for i, c := range tabs.Children {
-			c.Focused = (i == w.overlayTab)
-			c.Tag = "pet_tab"
-			c.TagIdx = i
-			c.Clickable = true
-		}
-	}
-	lu.SetText(52, ch.PetName)
-	lu.SetText(50, fmt.Sprintf("%d级", ch.PetLevel))
-	lu.SetText(62, fmt.Sprintf("%d", 90+ch.PetLevel))
-	if gi := lu.Find(7); gi != nil {
-		gi.Sprite = w.petSpr
-		gi.SpriteOffY = -58
-	}
-	lu.SetText(24, fmt.Sprintf("%d", 40+ch.PetLevel*8))
-	lu.SetText(25, fmt.Sprintf("%d", 36+ch.PetLevel*7))
-	if bw := lu.Find(59); bw != nil {
-		for i, btn := range bw.Children {
-			btn.Tag = "pet_btn"
-			btn.TagIdx = i
-			btn.Clickable = true
-			if i == 1 {
-				if ch.PetActive {
-					btn.Text = "休息"
-				} else {
-					btn.Text = "出战"
-				}
-			} else if i == 3 {
-				btn.Text = "喂养"
-			}
-		}
-	}
-	lu.Layout()
-	w.liveUI = lu
-}
-
-// =========================================================================
 // 6. OFFICIAL AROUND SCREEN (73.ui — 周围 / 队伍)
 // =========================================================================
 func (w *WorldScene) buildOfficialAroundUI(ch *server.Character) {
@@ -852,7 +725,7 @@ func (w *WorldScene) buildOfficialAroundUI(ch *server.Character) {
 	var cards []cardItem
 	if w.overlayTab == 0 {
 		for _, n := range w.srv.CurrentMapNPCs() {
-			if n.Icon1 == 0 && n.Name == "" && n.Topic == "" {
+			if !isVisibleMapNPC(n) {
 				continue
 			}
 			nm := n.Name
@@ -1615,6 +1488,11 @@ func (w *WorldScene) buildOfficialNPCUI(ch *server.Character) {
 			}
 			addChoice(lbl, "npc_shop", i)
 		}
+		for i, battle := range w.activeDlg.Battles {
+			if battle.Label != "" {
+				addChoice(battle.Label, "npc_battle", i)
+			}
+		}
 		addChoice("离开", "npc_close", 0)
 	}
 	lu.Layout()
@@ -1783,30 +1661,41 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 	case "equip_slot":
 		slotPos := hit.TagIdx
 		if eq, ok := ch.Equipped[slotPos]; ok {
-			rich := server.FormatItemDescForChar(eq, w.srv.Content().GetItemDef(eq.ID), ch, nil, nil)
-			w.pushChoiceMenu(
-				[]string{"卸下装备", "查看详情", "取消"},
-				[]func(){
-					func() {
-						if w.srv.UnequipSlot(slotPos) {
-							w.SyncFromServer()
-						}
-						w.rebuildOverlayBtns()
-					},
-					func() {
-						w.pushDetailWindow("已穿戴装备", rich, []string{"卸下装备", "关闭"}, []func(){
-							func() {
-								if w.srv.UnequipSlot(slotPos) {
-									w.SyncFromServer()
-								}
-								w.rebuildOverlayBtns()
-							},
-							nil,
-						})
-					},
-					nil,
+			def := w.srv.Content().GetItemDef(eq.ID)
+			body := server.FormatItemBodyForPopup(eq, def, ch, nil, nil)
+			opts := []string{"卸下", "宝石"}
+			cbs := []func(){
+				func() {
+					if w.srv.UnequipSlot(slotPos) {
+						w.SyncFromServer()
+					}
+					w.rebuildOverlayBtns()
 				},
-			)
+				func() {
+					if w.srv.SocketGemEquippedSlot(slotPos) {
+						w.SyncFromServer()
+					}
+					w.rebuildOverlayBtns()
+				},
+			}
+			if !eq.Binded {
+				opts = append(opts, "装备绑定")
+				cbs = append(cbs, func() {
+					if w.srv.BindEquippedSlot(slotPos) {
+						w.SyncFromServer()
+					}
+					w.rebuildOverlayBtns()
+				})
+			} else {
+				opts = append(opts, "装备升星")
+				cbs = append(cbs, func() {
+					if w.srv.UpgradeStarEquippedSlot(slotPos) {
+						w.SyncFromServer()
+					}
+					w.rebuildOverlayBtns()
+				})
+			}
+			w.pushItemPopup("温馨提示", eq, def, body, opts, cbs, nil)
 		}
 	case "bag_aux_slot":
 		// Clicking an item in 67.ui upper queue removes it cleanly from the queue (UIHandler.java:12167)!
@@ -1873,27 +1762,17 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			}
 			if hit.TagIdx >= 0 && hit.TagIdx < len(list) {
 				it := list[hit.TagIdx]
+				def := w.srv.Content().GetItemDef(it.ID)
 				comp, compDef := w.equippedCompareForItem(ch, it)
-				rich := server.FormatItemDescForChar(it, w.srv.Content().GetItemDef(it.ID), ch, comp, compDef)
-				w.pushChoiceMenu(
-					[]string{"取出到背包", "查看详情", "取消"},
-					[]func(){
-						func() {
-							w.srv.TakeStorageItemFromPage(w.bagStoragePage, hit.TagIdx)
-							w.rebuildOverlayBtns()
-						},
-						func() {
-							w.pushDetailWindow("仓库物品详情", rich, []string{"取出到背包", "关闭"}, []func(){
-								func() {
-									w.srv.TakeStorageItemFromPage(w.bagStoragePage, hit.TagIdx)
-									w.rebuildOverlayBtns()
-								},
-								nil,
-							})
-						},
-						nil,
+				body := server.FormatItemBodyForPopup(it, def, ch, comp, compDef)
+				slotIdx := hit.TagIdx
+				w.pushItemPopup("温馨提示", it, def, body, []string{"取出仓库", "关闭"}, []func(){
+					func() {
+						w.srv.TakeStorageItemFromPage(w.bagStoragePage, slotIdx)
+						w.rebuildOverlayBtns()
 					},
-				)
+					nil,
+				}, nil)
 			}
 			return
 		}
@@ -1912,68 +1791,110 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			w.rebuildOverlayBtns()
 			return
 		}
-		// Standard 装备 tab: 1st tap selects, 2nd tap opens official 16.ui choice menu!
+		// Standard 装备 tab: 1st tap selects, 2nd tap opens official 4.ui 温馨提示 Item Detail + 3-col Blue Button Grid!
 		if !wasSelected {
 			w.rebuildOverlayBtns()
 			return
 		}
 		if realIdx >= 0 && realIdx < len(ch.Inventory) {
 			it := ch.Inventory[realIdx]
+			def := w.srv.Content().GetItemDef(it.ID)
 			isEq := it.Kind == "equip" || server.IsEquippableType(it.Type)
-			useLbl := "使用"
-			if isEq {
-				useLbl = "装备"
-			}
 			comp, compDef := w.equippedCompareForItem(ch, it)
-			rich := server.FormatItemDescForChar(it, w.srv.Content().GetItemDef(it.ID), ch, comp, compDef)
-			opts := []string{useLbl, "查看详情", fmt.Sprintf("存入仓库%d", w.bagStoragePage), "丢弃", "取消"}
-			cbs := []func(){
-				func() {
+			body := server.FormatItemBodyForPopup(it, def, ch, nil, nil)
+			var opts []string
+			var cbs []func()
+			if isEq {
+				// 1:1 with UIAction.updatePlayerEquipPopMenu (UIAction.java:3226-3278)
+				opts = append(opts, "装备")
+				cbs = append(cbs, func() {
 					if w.srv.UseBagItem(realIdx) {
 						w.SyncFromServer()
 					}
 					w.rebuildOverlayBtns()
-				},
-				func() {
-					w.pushDetailWindow("物品详情", rich, []string{useLbl, "关闭"}, []func(){
-						func() {
-							if w.srv.UseBagItem(realIdx) {
-								w.SyncFromServer()
-							}
-							w.rebuildOverlayBtns()
-						},
-						nil,
+				})
+				opts = append(opts, "宝石")
+				cbs = append(cbs, func() {
+					if w.srv.SocketGemBagItem(realIdx) {
+						w.SyncFromServer()
+					}
+					w.rebuildOverlayBtns()
+				})
+				if !it.Binded {
+					opts = append(opts, "装备绑定")
+					cbs = append(cbs, func() {
+						if w.srv.BindBagItem(realIdx) {
+							w.SyncFromServer()
+						}
+						w.rebuildOverlayBtns()
 					})
-				},
-				func() {
+				} else {
+					opts = append(opts, "装备升星")
+					cbs = append(cbs, func() {
+						if w.srv.UpgradeStarBagItem(realIdx) {
+							w.SyncFromServer()
+						}
+						w.rebuildOverlayBtns()
+					})
+				}
+				if comp != nil {
+					opts = append(opts, "装备对比")
+					cbs = append(cbs, func() {
+						cmpBody := server.FormatItemBodyForPopup(it, def, ch, comp, compDef)
+						cmpSpr := w.getComparePaperDoll(ch, it)
+						w.pushItemPopup("装备对比", it, def, cmpBody, []string{"装备", "关闭"}, []func(){
+							func() {
+								if w.srv.UseBagItem(realIdx) {
+									w.SyncFromServer()
+								}
+								w.rebuildOverlayBtns()
+							},
+							nil,
+						}, cmpSpr)
+					})
+				}
+				opts = append(opts, "出售")
+				cbs = append(cbs, func() {
+					w.pushConfirmDialog("出售确认", fmt.Sprintf("确定要出售 /c%s%s/p 吗？", server.GradeColorHex(it.Grade), it.Name), func() {
+						w.srv.SellBagItemQty(realIdx, 1)
+						w.rebuildOverlayBtns()
+					})
+				})
+				opts = append(opts, "存入仓库")
+				cbs = append(cbs, func() {
 					w.srv.StoreBagItemToPage(realIdx, w.bagStoragePage)
 					w.rebuildOverlayBtns()
-				},
-				func() {
+				})
+			} else {
+				opts = append(opts, "使用")
+				cbs = append(cbs, func() {
+					if w.srv.UseBagItem(realIdx) {
+						w.SyncFromServer()
+					}
+					w.rebuildOverlayBtns()
+				})
+				opts = append(opts, "出售")
+				cbs = append(cbs, func() {
+					w.pushConfirmDialog("出售确认", fmt.Sprintf("确定要出售 /c%s%s x%d/p 吗？", server.GradeColorHex(it.Grade), it.Name, it.Count), func() {
+						w.srv.SellBagItemQty(realIdx, 0)
+						w.rebuildOverlayBtns()
+					})
+				})
+				opts = append(opts, "存入仓库")
+				cbs = append(cbs, func() {
+					w.srv.StoreBagItemToPage(realIdx, w.bagStoragePage)
+					w.rebuildOverlayBtns()
+				})
+				opts = append(opts, "丢弃")
+				cbs = append(cbs, func() {
 					w.pushConfirmDialog("丢弃确认", fmt.Sprintf("确定要丢弃 /cFFFF00%s x%d/p 吗？", it.Name, it.Count), func() {
 						w.srv.DiscardBagItem(realIdx)
 						w.rebuildOverlayBtns()
 					})
-				},
-				nil,
+				})
 			}
-			w.pushChoiceMenu(opts, cbs)
+			w.pushItemPopup("温馨提示", it, def, body, opts, cbs, nil)
 		}
-	case "char_tab":
-		w.overlayTab = hit.TagIdx
-		w.rebuildOverlayBtns()
-	case "char_add_str":
-		w.srv.AllocateAttr("str")
-		w.rebuildOverlayBtns()
-	case "char_add_con":
-		w.srv.AllocateAttr("con")
-		w.rebuildOverlayBtns()
-	case "char_add_agi":
-		w.srv.AllocateAttr("agi")
-		w.rebuildOverlayBtns()
-	case "char_add_int":
-		w.srv.AllocateAttr("int")
-		w.rebuildOverlayBtns()
 	case "quest_tab":
 		w.overlayTab = hit.TagIdx
 		w.rebuildOverlayBtns()
@@ -1998,28 +1919,6 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 				w.SyncFromServer()
 			}
 		}
-	case "pet_tab":
-		w.overlayTab = hit.TagIdx
-		w.rebuildOverlayBtns()
-	case "pet_btn":
-		switch hit.TagIdx {
-		case 0: // 宠物列表 -> cycle pet preset
-			nextIdx := 0
-			for i, p := range petPresets {
-				if p.SprID == ch.PetSprID {
-					nextIdx = (i + 1) % len(petPresets)
-					break
-				}
-			}
-			p := petPresets[nextIdx]
-			w.srv.SwitchPetSprite(p.SprID, p.Name)
-			w.petSpr = w.getSprite(p.SprID)
-		case 1:
-			w.srv.TogglePet()
-		case 3:
-			w.srv.FeedPet()
-		}
-		w.rebuildOverlayBtns()
 	case "around_tab":
 		w.overlayTab = hit.TagIdx
 		w.pageIdx = 0
@@ -2028,7 +1927,7 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 		if w.overlayTab == 0 {
 			idx := 0
 			for _, n := range w.srv.CurrentMapNPCs() {
-				if n.Icon1 == 0 && n.Name == "" && n.Topic == "" {
+				if !isVisibleMapNPC(n) {
 					continue
 				}
 				if idx == hit.TagIdx {
@@ -2196,6 +2095,10 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 		w.shopSubTab = 0
 		w.activeDlg = nil
 		w.openOverlayTab(overlayShop, 0)
+	case "npc_battle":
+		if w.activeDlg != nil && hit.TagIdx >= 0 && hit.TagIdx < len(w.activeDlg.Battles) {
+			w.startBattle(w.activeDlg.Battles[hit.TagIdx].Ref)
+		}
 	case "npc_close":
 		w.closeOverlay()
 	default:
@@ -2259,6 +2162,15 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 // =========================================================================
 func (w *WorldScene) drawActiveOverlay(screen *ebiten.Image, ch *server.Character) {
 	if w.overlay == overlayNone {
+		return
+	}
+
+	switch w.overlay {
+	case overlayChar:
+		w.drawCharacterProgression(screen, ch)
+		return
+	case overlayPet:
+		w.drawPetProgression(screen, ch)
 		return
 	}
 

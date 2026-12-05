@@ -11,6 +11,18 @@ import (
 	"worldol-native/pkg/assets"
 )
 
+// UIItemHeader renders the official 4.ui top item strip inside GTextArea:
+// [ic<grade> + common/1 icon] [colored item name] x <Qty> [coin icon] <Price>
+type UIItemHeader struct {
+	IconSet   int
+	IconFrame int
+	Grade     int
+	Name      string
+	NameHex   string
+	Qty       int
+	Price     int
+}
+
 // UINode is a live, laid-out, mutable instance of an official WorldOL .ui widget
 // (1:1 with com.hz.gui.GWidget / GContainer / GLabel / GIcon / GGameIcon / GWindow).
 type UINode struct {
@@ -61,8 +73,12 @@ type UINode struct {
 	IconAnchor   int
 	NumSetID     int
 	NumText      string
-	Sprite       *SpritePlayer
-	SpriteOffY   int
+	Sprite     *SpritePlayer
+	SpriteOffX int
+	SpriteOffY int
+
+	// Optional 4.ui official item header row inside GTextArea (icon + colored name + xQty + coin + price)
+	ItemHdr *UIItemHeader
 
 	// GGameBar
 	BarBg    int32
@@ -693,6 +709,13 @@ func (lu *LiveUI) SetText(ev int32, text string) {
 	}
 }
 
+// SetVisible toggles widget visibility by event ID (1:1 with GWidget.setShow).
+func (lu *LiveUI) SetVisible(ev int32, v bool) {
+	if n := lu.Find(ev); n != nil {
+		n.Visible = v
+	}
+}
+
 func (lu *LiveUI) SetNumber(ev int32, text string) {
 	if n := lu.Find(ev); n != nil {
 		n.NumText = text
@@ -885,7 +908,7 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 
 	// 5. GGameIcon live animated SpritePlayer (player / pet / monster!)
 	if n.Sprite != nil && w > 0 && h > 0 {
-		sx := float64(x + w/2)
+		sx := float64(x + w/2 + n.SpriteOffX)
 		sy := float64(y + h - 8 + n.SpriteOffY)
 		n.Sprite.Draw(screen, sx, sy, false)
 	}
@@ -905,7 +928,7 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 	}
 
 	// 7. Crisp HiDPI CJK text (GLabel / GPixelLabel / GTextArea / empty GIcon slot placeholder)
-	showText := n.Text != "" && w > 0 && h > 0
+	showText := (n.Text != "" || n.ItemHdr != nil) && w > 0 && h > 0
 	if n.Type == assets.WidgetGIcon && n.IconImgID > 0 && n.IconFrame >= 0 {
 		showText = false // don't paint "武"/"骑" placeholder text on top of an equipped icon!
 	}
@@ -930,7 +953,63 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 			fs = 12
 		}
 		if n.Type == assets.WidgetGTextArea {
-			fb.DrawRichWrapped(screen, n.Text, float64(x+6), float64(y+6), float64(max(24, w-12)), fs, fg)
+			bodyY := float64(y + 6)
+			if hdr := n.ItemHdr; hdr != nil && lu.Atlas != nil {
+				// Official 4.ui Item.getNameInfo() header strip: [Icon] [Name] x Qty [Coin] Price
+				ix := float64(x + 7)
+				iy := float64(y + 5)
+				if hdr.Grade >= 0 {
+					lu.Atlas.DrawBackIcon(screen, hdr.Grade, ix, iy)
+				}
+				if hdr.IconSet > 0 && hdr.IconFrame >= 0 {
+					lu.Atlas.DrawFrame(screen, hdr.IconSet, hdr.IconFrame, ix+12, iy+12, assets.TransNone, 3)
+				}
+				nameClr := fg
+				if c, ok := parseHexRGB(hdr.NameHex); ok {
+					nameClr = c
+				}
+				tx := ix + 29
+				ty := iy + 6
+				fb.DrawBorder(screen, hdr.Name, tx, ty, 11, nameClr, color.RGBA{0, 0, 0, 230})
+				nw, _ := fb.Measure(hdr.Name, 11)
+				tx += nw + 5
+				qty := hdr.Qty
+				if qty <= 0 {
+					qty = 1
+				}
+				qtyStr := fmt.Sprintf("x %d", qty)
+				fb.DrawBorder(screen, qtyStr, tx, ty, 11, color.RGBA{235, 235, 235, 255}, color.RGBA{0, 0, 0, 220})
+				qw, _ := fb.Measure(qtyStr, 11)
+				tx += qw + 5
+				if hdr.Price > 0 && tx+24 < float64(x+w-8) {
+					lu.Atlas.DrawFrame(screen, 2, 2, tx+6, ty+5, assets.TransNone, 3)
+					fb.DrawBorder(screen, fmt.Sprintf("%d", hdr.Price), tx+14, ty, 11, color.RGBA{235, 215, 160, 255}, color.RGBA{0, 0, 0, 220})
+				}
+				bodyY = float64(y + 33)
+			}
+			if n.Text != "" {
+				if n.TextAnchor == 17 || n.TextAnchor == 3 || n.TextAnchor == 1 {
+					fb.DrawRichCenteredLines(screen, n.Text, float64(x+w/2), bodyY-float64(n.ScrollY), fs, fg)
+				} else {
+					endY := fb.DrawRichWrappedClipped(screen, n.Text, float64(x+7), bodyY-float64(n.ScrollY), float64(max(24, w-18)), bodyY-2, float64(y+h-4), fs, fg)
+					n.ContentH = int(endY - (bodyY - float64(n.ScrollY)) + (bodyY - float64(y)))
+					if n.ContentH > h+2 {
+						maxScr := n.ContentH - h
+						if n.ScrollY > maxScr {
+							n.ScrollY = maxScr
+						}
+						if n.ScrollY < 0 {
+							n.ScrollY = 0
+						}
+						trackH := float32(h - 10)
+						ratio := float32(h) / float32(n.ContentH)
+						thumbH := max(float32(18), trackH*ratio)
+						thumbY := float32(y+5) + (trackH-thumbH)*(float32(n.ScrollY)/float32(max(1, maxScr)))
+						vector.DrawFilledRect(screen, float32(x+w-5), float32(y+5), 3, trackH, color.RGBA{24, 28, 42, 175}, false)
+						vector.DrawFilledRect(screen, float32(x+w-5), thumbY, 3, thumbH, color.RGBA{235, 238, 245, 235}, false)
+					}
+				}
+			}
 		} else {
 			if cOverride, ok := extractLeadingColorTag(n.Text); ok {
 				fg = cOverride
@@ -965,7 +1044,7 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 	}
 }
 
-// ScrollAt scrolls the deepest scrollable vertical list under (x, y) by deltaY pixels.
+// ScrollAt scrolls the deepest scrollable vertical list or GTextArea under (x, y) by deltaY pixels.
 func (lu *LiveUI) ScrollAt(x, y, deltaY int) bool {
 	if lu == nil || lu.Root == nil || deltaY == 0 {
 		return false
@@ -981,9 +1060,17 @@ func (lu *LiveUI) ScrollAt(x, y, deltaY int) bool {
 			}
 		}
 		w, h := int(n.VmData[4]), int(n.VmData[5])
-		if n.LayoutData[0] == 2 && n.ContentH > h+2 && x >= n.AbsX && x < n.AbsX+w && y >= n.AbsY && y < n.AbsY+h {
+		if (n.LayoutData[0] == 2 || n.Type == assets.WidgetGTextArea) && n.ContentH > h+2 && x >= n.AbsX && x < n.AbsX+w && y >= n.AbsY && y < n.AbsY+h {
 			n.ScrollY += deltaY
-			lu.Layout()
+			if n.ScrollY < 0 {
+				n.ScrollY = 0
+			}
+			if maxScr := n.ContentH - h; n.ScrollY > maxScr {
+				n.ScrollY = maxScr
+			}
+			if n.LayoutData[0] == 2 {
+				lu.Layout()
+			}
 			return true
 		}
 		return false

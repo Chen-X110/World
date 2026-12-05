@@ -519,6 +519,146 @@ func FormatItemDescForChar(it BagItem, def *ItemDef, ch *Character, eqComp *BagI
 	return strings.TrimSpace(b.String())
 }
 
+// FormatItemBodyForPopup builds the compact official 4.ui body text shown below the
+// [Icon + Name + xQty + Coin + Price] header row (matching base.apk.1.1 UIHandler.updateDataToEquipPopUI).
+func FormatItemBodyForPopup(it BagItem, def *ItemDef, ch *Character, eqComp *BagItem, eqCompDef *ItemDef) string {
+	var b strings.Builder
+	grade := it.Grade
+	t := it.Type
+	if def != nil {
+		grade = def.Grade
+		t = def.Type
+	}
+	isEq := it.Kind == "equip" || IsEquippableType(t)
+	if isEq {
+		if it.Star > 0 {
+			b.WriteString(fmt.Sprintf("/cFFD700★ +%d星/p\n", it.Star))
+		} else {
+			b.WriteString("/cA8B4C8☆ (绑定升星)/p\n")
+		}
+	}
+	bindStr := "不绑定"
+	if def != nil && def.AutoBinding != 0 {
+		bindStr = "自动绑定"
+	} else if it.Binded {
+		bindStr = "已绑定"
+	}
+	b.WriteString(fmt.Sprintf("%s  %s", bindStr, ItemTypeName(t)))
+	if isEq {
+		b.WriteString(fmt.Sprintf("  /c%s%s/p", GradeColorHex(grade), GradeName(grade)))
+	}
+	b.WriteString("\n")
+
+	if def != nil {
+		if def.AtkMax > 0 {
+			b.WriteString(fmt.Sprintf("攻击:%d~%d\n", def.AtkMin, def.AtkMax))
+		}
+		var powers []string
+		for _, pv := range [][2]int{{def.Power1, def.PowerValue1}, {def.Power2, def.PowerValue2}, {def.Power3, def.PowerValue3}} {
+			if pv[0] > 0 && pv[1] != 0 {
+				clr := "00FF00"
+				if pv[0] == 121 || pv[0] == 131 {
+					clr = "A0A0A0"
+				}
+				powers = append(powers, fmt.Sprintf("/c%s%s/p", clr, formatPowerLine(pv[0], pv[1])))
+			}
+		}
+		for i := 0; i < len(powers); i += 2 {
+			if i+1 < len(powers) {
+				b.WriteString(powers[i] + "  " + powers[i+1] + "\n")
+			} else {
+				b.WriteString(powers[i] + "\n")
+			}
+		}
+		isBound := it.Binded || def.AutoBinding != 0
+		for _, pv := range [][2]int{{def.BindPower1, def.BindPowerVal1}, {def.BindPower2, def.BindPowerVal2}} {
+			if pv[0] > 0 && pv[1] != 0 {
+				if isBound {
+					b.WriteString(fmt.Sprintf("/c00FF00%s(已激活)/p\n", formatPowerLine(pv[0], pv[1])))
+				} else {
+					b.WriteString(fmt.Sprintf("/c999999%s(绑定激活)/p\n", formatPowerLine(pv[0], pv[1])))
+				}
+			}
+		}
+		if it.EnchantPower > 0 && it.EnchantValue != 0 {
+			b.WriteString(fmt.Sprintf("/c00FF00附魔:%s/p\n", formatPowerLine(it.EnchantPower, it.EnchantValue)))
+		}
+		if it.GemCount > 0 {
+			b.WriteString(fmt.Sprintf("/c42ADF8已镶嵌宝石:%d/3/p\n", it.GemCount))
+		}
+		if def.SkillDesc != "" {
+			b.WriteString(fmt.Sprintf("/cFFFF00%s/p\n", def.SkillDesc))
+		}
+		if def.DefStr > 0 || def.DefAgi > 0 || def.DefMag > 0 {
+			var defs []string
+			if def.DefStr > 0 {
+				defs = append(defs, fmt.Sprintf("劈砍%d", def.DefStr))
+			}
+			if def.DefAgi > 0 {
+				defs = append(defs, fmt.Sprintf("穿刺%d", def.DefAgi))
+			}
+			if def.DefMag > 0 {
+				defs = append(defs, fmt.Sprintf("魔法%d", def.DefMag))
+			}
+			b.WriteString("护甲:" + strings.Join(defs, " ") + "\n")
+		}
+		var reqs []string
+		fmtReq := func(lbl string, req, have int) {
+			if req <= 0 {
+				return
+			}
+			txt := fmt.Sprintf("%d%s", req, lbl)
+			if ch != nil && have < req {
+				txt = fmt.Sprintf("/cFF3030%s/p", txt)
+			}
+			reqs = append(reqs, txt)
+		}
+		lv, strV, conV, agiV, intV := 0, 0, 0, 0, 0
+		if ch != nil {
+			lv, strV, conV, agiV, intV = ch.Level, ch.Str, ch.Con, ch.Agi, ch.Int
+		}
+		fmtReq("级", def.ReqLv, lv)
+		fmtReq("力量", def.ReqStr, strV)
+		fmtReq("体质", def.ReqCon, conV)
+		fmtReq("敏捷", def.ReqAgi, agiV)
+		fmtReq("智力", def.ReqIlt, intV)
+		if len(reqs) > 0 {
+			b.WriteString("需求" + strings.Join(reqs, " ") + "\n")
+		}
+		if def.DurMax > 0 {
+			b.WriteString(fmt.Sprintf("耐久:%d/%d\n", def.DurMax, def.DurMax))
+		}
+		if def.ItemSet > 0 {
+			b.WriteString(fmt.Sprintf("/c74E3FF套装#%d (穿齐2件激活)/p\n", def.ItemSet))
+		}
+		if def.Info != "" && def.Info != "0" {
+			b.WriteString(def.Info + "\n")
+		}
+	} else if it.Desc != "" {
+		b.WriteString(it.Desc + "\n")
+	}
+	if eqComp != nil && eqCompDef != nil && def != nil && eqComp.ID != it.ID {
+		b.WriteString(fmt.Sprintf("\n/cFFD860── 对比身上 [%s] ──/p\n", eqComp.Name))
+		diffLine := func(lbl string, newV, oldV int) {
+			d := newV - oldV
+			if d == 0 {
+				return
+			}
+			if d > 0 {
+				b.WriteString(fmt.Sprintf("%s:/c00FF00+%d/p  ", lbl, d))
+			} else {
+				b.WriteString(fmt.Sprintf("%s:/cFF3030%d/p  ", lbl, d))
+			}
+		}
+		diffLine("攻下限", def.AtkMin, eqCompDef.AtkMin)
+		diffLine("攻上限", def.AtkMax, eqCompDef.AtkMax)
+		diffLine("劈砍防", def.DefStr, eqCompDef.DefStr)
+		diffLine("穿刺防", def.DefAgi, eqCompDef.DefAgi)
+		diffLine("魔法防", def.DefMag, eqCompDef.DefMag)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // formatPowerLine translates official com.hz.core.Define.POWER_* IDs (Define.java:440-628) 1:1.
 func formatPowerLine(powerID, val int) string {
 	sign := "+"

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -161,6 +162,126 @@ func TestAll595NPCSpritesAndFeatureActions(t *testing.T) {
 	srv.SendChat("世界", "测试发言")
 	if len(srv.ChatMessages("世界")) < 2 {
 		t.Fatal("ChatMessages missing sent message")
+	}
+}
+
+func TestCharacterAttributesAndEquipmentSurviveReload(t *testing.T) {
+	assetsDir := testAssetsDir(t)
+	modsDir, saveDir := t.TempDir(), t.TempDir()
+	res := assets.NewResolver(assets.NewLoader(assetsDir))
+	srv := NewWorldServer(res, assetsDir, modsDir, saveDir)
+	created, err := srv.CreateCharacter("养成测试", "东方", "侠客", 0, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.SelectCharacter(created.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := srv.ActiveCharacter()
+	if srv.AllocateAttr("unknown") || !srv.AllocateAttr("con") {
+		t.Fatal("attribute allocation did not validate the stat")
+	}
+	after := srv.ActiveCharacter()
+	if after.Con != before.Con+1 || after.AttrPts != before.AttrPts-1 || after.MaxHP <= before.MaxHP {
+		t.Fatalf("allocation not reflected in character stats: %+v", after)
+	}
+
+	for slot := range after.Equipped {
+		if !srv.UnequipSlot(slot) {
+			t.Fatalf("could not unequip slot %d", slot)
+		}
+	}
+	want := srv.ActiveCharacter()
+	if len(want.Equipped) != 0 || want.CombatPower == after.CombatPower {
+		t.Fatal("unequipping did not update equipment and combat power")
+	}
+
+	reloaded := NewWorldServer(res, assetsDir, modsDir, saveDir)
+	got, err := reloaded.SelectCharacter(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Equipped) != 0 || got.Con != want.Con || got.AttrPts != want.AttrPts || got.MaxHP != want.MaxHP || got.CombatPower != want.CombatPower {
+		t.Fatalf("character stats or equipment changed after save reload: got %+v, want %+v", got, want)
+	}
+}
+
+func TestSkillAndPetProgressSurviveReload(t *testing.T) {
+	assetsDir := testAssetsDir(t)
+	modsDir, saveDir := t.TempDir(), t.TempDir()
+	skills := `[
+		{"id":"basics","name":"基础训练","minLevel":1,"maxRank":1,"pointCost":2},
+		{"id":"advanced","name":"进阶训练","minLevel":1,"maxRank":2,"pointCost":3,"prerequisite":"basics"},
+		{"id":"expert","name":"专项训练","minLevel":2,"maxRank":1,"pointCost":1},
+		{"id":"costly","name":"昂贵训练","minLevel":1,"maxRank":1,"pointCost":10}
+	]`
+	if err := os.WriteFile(filepath.Join(modsDir, "skills.json"), []byte(skills), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := assets.NewResolver(assets.NewLoader(assetsDir))
+	srv := NewWorldServer(res, assetsDir, modsDir, saveDir)
+	created, err := srv.CreateCharacter("伙伴测试", "东方", "侠客", 0, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.SelectCharacter(created.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := srv.ActiveCharacter()
+	if srv.UpgradeSkill("advanced") || srv.UpgradeSkill("expert") || srv.UpgradeSkill("absent") || !srv.UpgradeSkill("basics") || srv.UpgradeSkill("costly") || srv.UpgradeSkill("basics") || !srv.UpgradeSkill("advanced") {
+		t.Fatal("skill training did not enforce prerequisites, rank caps or point costs")
+	}
+	if got := srv.ActiveCharacter(); got.SkillPts != before.SkillPts-5 || got.SkillRanks["advanced"] != 1 {
+		t.Fatalf("incorrect training result: %d points, %+v", got.SkillPts, got.SkillRanks)
+	}
+	if srv.TrainPetSkill("advanced") || !srv.TrainPetSkill("basics") {
+		t.Fatal("pet training did not use independent ranks")
+	}
+	for i, item := range srv.ActiveCharacter().Inventory {
+		if IsEquippableType(item.Type) {
+			if !srv.EquipPetAccessory(i, item) {
+				t.Fatal("could not move the selected equipment to the pet")
+			}
+			break
+		}
+	}
+	srv.FeedPet()
+	want := srv.ActiveCharacter().CurrentPetProgress()
+	if want.Accessory.ID == 0 || want.Level != before.PetLevel+1 {
+		t.Fatalf("pet progression missing after training: %+v", want)
+	}
+	srv.TogglePet()
+	srv.SwitchPetSprite(501, "第二个伙伴")
+	if got := srv.ActiveCharacter().CurrentPetProgress(); got.Level != 1 || got.Accessory.ID != 0 || len(got.SkillRanks) != 0 {
+		t.Fatalf("pet progress leaked between companions: %+v", got)
+	}
+	srv.SwitchPetSprite(before.PetSprID, before.PetName)
+	reloaded := NewWorldServer(res, assetsDir, modsDir, saveDir)
+	got, err := reloaded.SelectCharacter(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pet := got.CurrentPetProgress()
+	if got.PetActive || got.SkillPts != before.SkillPts-5 || got.SkillRanks["advanced"] != 1 || pet.Accessory != want.Accessory || pet.Level != want.Level || pet.SkillRanks["basics"] != 1 {
+		t.Fatal("character or pet progress changed across reloading the save")
+	}
+	pet.SkillRanks["basics"] = 99
+	if reloaded.ActiveCharacter().CurrentPetProgress().SkillRanks["basics"] != 1 {
+		t.Fatal("mutating a snapshot changed the server's pet progress")
+	}
+	if !reloaded.UnequipPetAccessory() || reloaded.ActiveCharacter().CurrentPetProgress().Accessory.ID != 0 {
+		t.Fatal("could not return pet equipment to the bag")
+	}
+	// Destination is a directory, so the attempted save must fail at replacement.
+	reloaded.savePath = t.TempDir()
+	beforeFailure := reloaded.ActiveCharacter()
+	if reloaded.UpgradeSkill("advanced") || reloaded.AllocateAttr("str") {
+		t.Fatal("progress was reported as saved after the disk write failed")
+	}
+	reloaded.FeedPet()
+	afterFailure := reloaded.ActiveCharacter()
+	if afterFailure.SkillRanks["advanced"] != 1 || afterFailure.SkillPts != beforeFailure.SkillPts || afterFailure.Str != beforeFailure.Str || afterFailure.AttrPts != beforeFailure.AttrPts || afterFailure.Coins != beforeFailure.Coins || afterFailure.PetLevel != beforeFailure.PetLevel {
+		t.Fatal("failed save mutated the active character")
 	}
 }
 

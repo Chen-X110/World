@@ -163,6 +163,56 @@ func (g *m2CaptureGame) Draw(screen *ebiten.Image) {
 		ws.rebuildOverlayBtns()
 		g.app.Draw(screen)
 		saveEbitenPNG(screen, filepath.Join(g.outDir, "m2_v2_shop42_sell.png"))
+
+	case 8:
+		// Official 217.ui Login Screen (ti.png + 16+ + v36.7 + 帮助/更新/退出 + 【电信一区】 + 登录游戏 + 协议 + ©2011 谷得游戏)
+		g.app.enterLogin()
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "fix_login.png"))
+
+	case 9:
+		// Official 216.ui Character Select (3-slot circular stone stage + common/300.png + SPR 6002 + 人物状态 + 删除角色)
+		g.app.enterCharSelect()
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "fix_char_select.png"))
+
+	case 10:
+		// Official 300.ui Character Create (full-body 518.png + 8 class portraits 517.png + paper-doll + 职业简介)
+		g.app.enterCharCreate()
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "fix_char_create.png"))
+
+	case 11:
+		// Official 4.ui Bag Item Popup (温馨提示 + icon/name/x1/price + rich stats + 3-col blue button grid!)
+		g.app.screen = screenWorld
+		ws.bagTopTab = 0
+		ws.bagInStorage = false
+		ws.bagInspect = false
+		ws.openOverlayTab(overlayBag, 0)
+		ch := srv.ActiveCharacter()
+		for _, it := range ch.Inventory {
+			if it.ID == 20711 {
+				def := srv.Content().GetItemDef(it.ID)
+				body := server.FormatItemBodyForPopup(it, def, ch, nil, nil)
+				ws.pushItemPopup("温馨提示", it, def, body, []string{"装备", "宝石", "装备绑定", "装备对比", "出售", "存入仓库"}, []func(){nil, nil, nil, nil, nil, nil}, nil)
+				break
+			}
+		}
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "fix_bag_4ui.png"))
+		ws.popups = nil
+
+	case 12:
+		// Map #14 Overworld at (11,34): clean minimap (no hidden holiday portals), 日常 icon, glowing 新月古镇 portal, snow!
+		g.app.screen = screenWorld
+		ws.closeOverlay()
+		srv.UpdatePlayerPos(11, 34, 2)
+		ws.playerPX = float64(11*assets.MapTileSize + 12)
+		ws.playerPY = float64(34*assets.MapTileSize + 18)
+		ws.centerCameraOnPlayer()
+		ws.weather.SyncMap(14, "新月古镇广场")
+		g.app.Draw(screen)
+		saveEbitenPNG(screen, filepath.Join(g.outDir, "fix_overworld_m14.png"))
 		g.done = true
 		return
 	}

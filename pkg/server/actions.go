@@ -170,8 +170,12 @@ func ensureCharExtra(c *Character, db *ContentDB) {
 	if c.ClaimedAchieves == nil {
 		c.ClaimedAchieves = map[string]bool{}
 	}
-	if c.Equipped == nil {
+	legacyEquipment := c.Equipped == nil
+	if legacyEquipment {
 		c.Equipped = buildStarterEquipped(db)
+		if c.Equipped == nil {
+			c.Equipped = make(map[int]BagItem)
+		}
 	}
 	// Migrate legacy mock starter items (IDs 100156/10001..10004/20001) gracefully by adding real reference305 gear
 	hasRealEquip := false
@@ -181,7 +185,7 @@ func ensureCharExtra(c *Character, db *ContentDB) {
 			hasRealEquip = true
 		}
 	}
-	if !hasRealEquip && db != nil && len(db.Items) > 0 {
+	if legacyEquipment && !hasRealEquip && db != nil && len(db.Items) > 0 {
 		for _, realIt := range buildStarterInventory(db) {
 			addItemLocked(c, realIt)
 		}
@@ -219,6 +223,7 @@ func (ws *WorldServer) AllocateAttr(stat string) bool {
 		ws.setNoticeLocked("当前没有可分配的属性点")
 		return false
 	}
+	before := cloneCharacter(c)
 	switch stat {
 	case "str":
 		c.Str++
@@ -233,23 +238,10 @@ func (ws *WorldServer) AllocateAttr(stat string) bool {
 	}
 	c.AttrPts--
 	recalcCharacterStats(c, ws.content)
-	ws.persistSaveLocked()
-	ws.setNoticeLocked(fmt.Sprintf("属性加点成功 (剩余属性点: %d)", c.AttrPts))
-	return true
-}
-
-// UpgradeSkill spends 10 SkillPts for an instant skill boost.
-func (ws *WorldServer) UpgradeSkill(skillName string) bool {
-	ws.mu.Lock()
-	defer ws.mu.Unlock()
-	c := ws.activeChar
-	if c == nil || c.SkillPts < 5 {
-		ws.setNoticeLocked("技能点不足 (需要 5 点)")
+	if !ws.persistProgressLocked(c, before) {
 		return false
 	}
-	c.SkillPts -= 5
-	ws.persistSaveLocked()
-	ws.setNoticeLocked(fmt.Sprintf("技能 [%s] 熟练度提升！(剩余技能点 %d)", skillName, c.SkillPts))
+	ws.setNoticeLocked(fmt.Sprintf("属性加点成功 (剩余属性点: %d)", c.AttrPts))
 	return true
 }
 
@@ -368,6 +360,7 @@ func (ws *WorldServer) equipBagItemLocked(c *Character, idx int) bool {
 		ws.setNoticeLocked(fmt.Sprintf("[%s] 无法装备", it.Name))
 		return false
 	}
+	before := cloneCharacter(c)
 	if c.Equipped == nil {
 		c.Equipped = make(map[int]BagItem, 8)
 	}
@@ -414,7 +407,9 @@ func (ws *WorldServer) equipBagItemLocked(c *Character, idx int) bool {
 	toEquip.Binded = true
 	c.Equipped[targetSlot] = toEquip
 	recalcCharacterStats(c, ws.content)
-	ws.persistSaveLocked()
+	if !ws.persistProgressLocked(c, before) {
+		return false
+	}
 	ws.setNoticeLocked(fmt.Sprintf("已装备 [%s] (战力 %d)", toEquip.Name, c.CombatPower))
 	return true
 }
@@ -431,11 +426,14 @@ func (ws *WorldServer) UnequipSlot(slot int) bool {
 	if !ok {
 		return false
 	}
+	before := cloneCharacter(c)
 	delete(c.Equipped, slot)
 	eq.Count = 1
 	c.Inventory = append(c.Inventory, eq)
 	recalcCharacterStats(c, ws.content)
-	ws.persistSaveLocked()
+	if !ws.persistProgressLocked(c, before) {
+		return false
+	}
 	ws.setNoticeLocked(fmt.Sprintf("已卸下 [%s] 并放回背包", eq.Name))
 	return true
 }
@@ -764,6 +762,161 @@ func (ws *WorldServer) DiscardBagItem(idx int) {
 	ws.setNoticeLocked(fmt.Sprintf("已丢弃 %s", name))
 }
 
+// BindBagItem binds an unbound equipment item in the bag (UIAction.EVENT_ALL_ITEM_BIND).
+func (ws *WorldServer) BindBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	it := &c.Inventory[idx]
+	if it.Binded {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 已经是绑定状态", it.Name))
+		return false
+	}
+	it.Binded = true
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("已成功绑定装备 [%s]", it.Name))
+	return true
+}
+
+// BindEquippedSlot binds an equipped item in the given slot.
+func (ws *WorldServer) BindEquippedSlot(slot int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil {
+		return false
+	}
+	eq, ok := c.Equipped[slot]
+	if !ok {
+		return false
+	}
+	if eq.Binded {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 已经是绑定状态", eq.Name))
+		return false
+	}
+	eq.Binded = true
+	c.Equipped[slot] = eq
+	recalcCharacterStats(c, ws.content)
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("已成功绑定装备 [%s]", eq.Name))
+	return true
+}
+
+// UpgradeStarBagItem upgrades a bound equipment's star level (11190 升星).
+func (ws *WorldServer) UpgradeStarBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	it := &c.Inventory[idx]
+	cost := int64((it.Star + 1) * 2000)
+	if c.Coins < cost {
+		ws.setNoticeLocked(fmt.Sprintf("铜币不足，升星需要 %d 铜币", cost))
+		return false
+	}
+	if it.Star >= 12 {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 已达最高星级", it.Name))
+		return false
+	}
+	c.Coins -= cost
+	it.Binded = true
+	it.Star++
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("[%s] 升星成功！当前 +%d★", it.Name, it.Star))
+	return true
+}
+
+// UpgradeStarEquippedSlot upgrades an equipped item's star level.
+func (ws *WorldServer) UpgradeStarEquippedSlot(slot int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil {
+		return false
+	}
+	eq, ok := c.Equipped[slot]
+	if !ok {
+		return false
+	}
+	cost := int64((eq.Star + 1) * 2000)
+	if c.Coins < cost {
+		ws.setNoticeLocked(fmt.Sprintf("铜币不足，升星需要 %d 铜币", cost))
+		return false
+	}
+	if eq.Star >= 12 {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 已达最高星级", eq.Name))
+		return false
+	}
+	c.Coins -= cost
+	eq.Binded = true
+	eq.Star++
+	c.Equipped[slot] = eq
+	recalcCharacterStats(c, ws.content)
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("[%s] 升星成功！当前 +%d★", eq.Name, eq.Star))
+	return true
+}
+
+// SocketGemBagItem inlays a gem into a bag equipment item (EVENT_ALL_ITEM_INLAY).
+func (ws *WorldServer) SocketGemBagItem(idx int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil || idx < 0 || idx >= len(c.Inventory) {
+		return false
+	}
+	it := &c.Inventory[idx]
+	if it.GemCount >= 3 {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 宝石孔位已满 (3/3)", it.Name))
+		return false
+	}
+	const cost int64 = 1500
+	if c.Coins < cost {
+		ws.setNoticeLocked("铜币不足，镶嵌宝石需要 1500 铜币")
+		return false
+	}
+	c.Coins -= cost
+	it.GemCount++
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("[%s] 镶嵌宝石成功 (%d/3)", it.Name, it.GemCount))
+	return true
+}
+
+// SocketGemEquippedSlot inlays a gem into an equipped item.
+func (ws *WorldServer) SocketGemEquippedSlot(slot int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	c := ws.activeChar
+	if c == nil {
+		return false
+	}
+	eq, ok := c.Equipped[slot]
+	if !ok {
+		return false
+	}
+	if eq.GemCount >= 3 {
+		ws.setNoticeLocked(fmt.Sprintf("[%s] 宝石孔位已满 (3/3)", eq.Name))
+		return false
+	}
+	const cost int64 = 1500
+	if c.Coins < cost {
+		ws.setNoticeLocked("铜币不足，镶嵌宝石需要 1500 铜币")
+		return false
+	}
+	c.Coins -= cost
+	eq.GemCount++
+	c.Equipped[slot] = eq
+	recalcCharacterStats(c, ws.content)
+	ws.persistSaveLocked()
+	ws.setNoticeLocked(fmt.Sprintf("[%s] 镶嵌宝石成功 (%d/3)", eq.Name, eq.GemCount))
+	return true
+}
+
 // SortBag merges stackable items and sorts by official PlayerBag.refreshBag order (type -> grade desc -> id).
 func (ws *WorldServer) SortBag() {
 	ws.mu.Lock()
@@ -850,8 +1003,11 @@ func (ws *WorldServer) TogglePet() {
 		return
 	}
 	ensureCharExtra(c, ws.content)
+	before := cloneCharacter(c)
 	c.PetActive = !c.PetActive
-	ws.persistSaveLocked()
+	if !ws.persistProgressLocked(c, before) {
+		return
+	}
 	if c.PetActive {
 		ws.setNoticeLocked(fmt.Sprintf("宠物 [%s] 已设为出战状态", c.PetName))
 	} else {
@@ -867,11 +1023,22 @@ func (ws *WorldServer) SwitchPetSprite(sprID int, name string) {
 	if c == nil {
 		return
 	}
+	if sprID <= 0 || name == "" {
+		return
+	}
 	ensureCharExtra(c, ws.content)
+	if sprID == c.PetSprID {
+		return
+	}
+	before := cloneCharacter(c)
+	c.savePetProgress(c.CurrentPetProgress())
 	c.PetSprID = sprID
 	c.PetName = name
-	ws.persistSaveLocked()
-	ws.setNoticeLocked(fmt.Sprintf("已切换出战宠物: %s (SPR #%d)", name, sprID))
+	c.PetLevel = max(1, c.PetTraining[sprID].Level)
+	if !ws.persistProgressLocked(c, before) {
+		return
+	}
+	ws.setNoticeLocked("已选择宠物 " + name)
 }
 
 // FeedPet upgrades pet level using coins.
@@ -887,9 +1054,12 @@ func (ws *WorldServer) FeedPet() {
 		ws.setNoticeLocked("铜币不足 (喂养需要 500 铜币)")
 		return
 	}
+	before := cloneCharacter(c)
 	c.Coins -= 500
 	c.PetLevel++
-	ws.persistSaveLocked()
+	if !ws.persistProgressLocked(c, before) {
+		return
+	}
 	ws.setNoticeLocked(fmt.Sprintf("宠物 [%s] 升至 Lv.%d!", c.PetName, c.PetLevel))
 }
 

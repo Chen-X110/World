@@ -250,8 +250,10 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, atlas *UIAtlas, viewW, vi
 		if sx < -60 || sx > float64(viewW+60) || sy < -80 || sy > float64(viewH+80) {
 			return
 		}
-		// Subtle ground shadow
-		vector.DrawFilledCircle(screen, float32(sx), float32(sy-1), 8, color.RGBA{0, 0, 0, 75}, false)
+		// Subtle ground shadow (skip on glowing portals like SPR 1338 so the cyan ring stays pure)
+		if !e.IsPortal {
+			vector.DrawFilledCircle(screen, float32(sx), float32(sy-1), 8, color.RGBA{0, 0, 0, 75}, false)
+		}
 		if e.Sprite != nil {
 			e.Sprite.Draw(screen, sx, sy, e.Mirror)
 		} else {

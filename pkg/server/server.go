@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand"
 	"os"
@@ -20,6 +21,7 @@ type WorldServer struct {
 	content  *ContentDB
 	res      *assets.Resolver
 	modsDir  string
+	skills   []SkillDefinition
 	savePath string
 	rules    mods.Rules
 	save     AccountSave
@@ -41,6 +43,7 @@ func NewWorldServer(res *assets.Resolver, assetsDir, modsDir, saveDir string) *W
 		content:  LoadContentDB(assetsDir),
 		res:      res,
 		modsDir:  modsDir,
+		skills:   loadSkills(modsDir),
 		savePath: filepath.Join(saveDir, "save.json"),
 		rules:    mods.LoadRules(modsDir),
 		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
@@ -90,14 +93,38 @@ func (ws *WorldServer) loadSave() {
 	}
 }
 
-func (ws *WorldServer) persistSaveLocked() {
+func (ws *WorldServer) persistSaveLocked() error {
 	dir := filepath.Dir(ws.savePath)
-	_ = os.MkdirAll(dir, 0755)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
 	raw, err := json.MarshalIndent(&ws.save, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	_ = os.WriteFile(ws.savePath, raw, 0644)
+	file, err := os.CreateTemp(dir, ".save-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(raw)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), ws.savePath)
+}
+
+func (ws *WorldServer) persistProgressLocked(c, before *Character) bool {
+	if err := ws.persistSaveLocked(); err != nil {
+		*c = *before
+		ws.setNoticeLocked("养成进度保存失败，请重试")
+		return false
+	}
+	return true
 }
 
 func (ws *WorldServer) ListCharacters() []*Character {
@@ -105,8 +132,7 @@ func (ws *WorldServer) ListCharacters() []*Character {
 	defer ws.mu.RUnlock()
 	out := make([]*Character, len(ws.save.Characters))
 	for i, c := range ws.save.Characters {
-		cp := *c
-		out[i] = &cp
+		out[i] = cloneCharacter(c)
 	}
 	return out
 }
@@ -116,6 +142,12 @@ func cloneCharacter(c *Character) *Character {
 		return nil
 	}
 	cp := *c
+	cp.SkillRanks = maps.Clone(c.SkillRanks)
+	cp.PetTraining = maps.Clone(c.PetTraining)
+	for id, pet := range cp.PetTraining {
+		pet.SkillRanks = maps.Clone(pet.SkillRanks)
+		cp.PetTraining[id] = pet
+	}
 	if len(c.Inventory) > 0 {
 		cp.Inventory = make([]BagItem, len(c.Inventory))
 		copy(cp.Inventory, c.Inventory)
@@ -136,12 +168,9 @@ func cloneCharacter(c *Character) *Character {
 		cp.StallItems = make([]BagItem, len(c.StallItems))
 		copy(cp.StallItems, c.StallItems)
 	}
-	if len(c.Equipped) > 0 {
-		cp.Equipped = make(map[int]BagItem, len(c.Equipped))
-		for k, v := range c.Equipped {
-			cp.Equipped[k] = v
-		}
-	}
+	cp.Equipped = maps.Clone(c.Equipped)
+	cp.ClaimedMails = maps.Clone(c.ClaimedMails)
+	cp.ClaimedAchieves = maps.Clone(c.ClaimedAchieves)
 	return &cp
 }
 
@@ -308,6 +337,29 @@ func (ws *WorldServer) CreateCharacter(name, race, job string, sex int, startMap
 	ws.persistSaveLocked()
 
 	return cloneCharacter(c), nil
+}
+
+// DeleteCharacter removes a character from the local save (216.ui 删除角色).
+func (ws *WorldServer) DeleteCharacter(charID int) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	for i, c := range ws.save.Characters {
+		if c.ID == charID {
+			ws.save.Characters = append(ws.save.Characters[:i], ws.save.Characters[i+1:]...)
+			if ws.activeChar != nil && ws.activeChar.ID == charID {
+				ws.activeChar = nil
+			}
+			if ws.save.LastCharID == charID {
+				ws.save.LastCharID = 0
+				if len(ws.save.Characters) > 0 {
+					ws.save.LastCharID = ws.save.Characters[0].ID
+				}
+			}
+			ws.persistSaveLocked()
+			return true
+		}
+	}
+	return false
 }
 
 func (ws *WorldServer) SelectCharacter(charID int) (*Character, error) {
