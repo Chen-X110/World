@@ -95,6 +95,11 @@ jobs:
           set -euo pipefail
           mkdir -p dist/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/WorldOL.app dist/Payload/WorldOL.app
+          # Copy full game content into the app bundle (mobile.go resolves assets_pack/ and mods/
+          # relative to Bundle.main.resourcePath). Do this explicitly so the IPA is never a shell.
+          cp -R assets_pack dist/Payload/WorldOL.app/assets_pack
+          cp -R mods dist/Payload/WorldOL.app/mods
+          echo "assets files: $(find dist/Payload/WorldOL.app/assets_pack -type f | wc -l)"
           chmod +x dist/Payload/WorldOL.app/WorldOL
           cd dist
           zip -qry WorldOL-Native-iOS.ipa Payload
