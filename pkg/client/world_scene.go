@@ -307,7 +307,7 @@ func (w *WorldScene) buildHUDBtns() {
 		// 队伍 (official 510/24, base lands at logical 44,88 right of the GM pill)
 		{x: 44, y: 88, w: 44, h: 44, iconSet: 510, iconFrame: 24, onTap: func() { w.openOverlayTab(overlaySocial, 0) }},
 		// Floating gold GM pill right under portrait (centre 33,99 r=20)
-		{x: 13, y: 79, w: 40, h: 40, onTap: func() { w.openOverlay(overlayGM) }},
+		{x: 10, y: 79, w: 36, h: 36, onTap: func() { w.openOverlay(overlayGM) }},
 		// Top-right minimap click -> 世界传送地图
 		{x: LogicalWidth - 74, y: 2, w: 72, h: 72, onTap: func() { w.openOverlayTab(overlayMap, 0) }},
 
@@ -768,12 +768,16 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	}
 
 	// 1. FULL-SCREEN 320x568 native map + Y-sorted characters + painted minimap with common/4.png icons!
+	// World-layer captions (NPC names, sub-labels) go straight into the 320x568 buffer
+	// like base.apk.1.1 does, so the HUD painted afterwards covers them instead of
+	// having deferred HiDPI text blit on top of the dock icons.
+	fb := renderer.GetFontBook()
+	fb.EndHiDPI()
 	w.mapRender.DrawWorld(screen, w.atlas, LogicalWidth, LogicalHeight, entities, dest, w.destFxSpr, false)
+	fb.BeginHiDPI(HiDPIScale)
 	// 1b. Official Weather.run(g) snow particles on winter/holiday maps (GameCanvas.java:971)
 	w.weather.SyncMap(ch.MapID, w.srv.Content().MapDisplayName(ch.MapID))
 	w.weather.Draw(screen)
-
-	fb := renderer.GetFontBook()
 
 	// 2. AUTHENTIC TOP-LEFT OFFICIAL HUD (1:1 with MuMu base.apk.1.1 screen_main.png!)
 	// 2a. Silver circular portrait ring (common/216.png frame 0) + dedicated head-only sprite (SPR 1213/1214!)
@@ -834,13 +838,14 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	if power <= 0 {
 		power = ch.Level*320 + ch.Str*25 + ch.Con*20 + ch.Int*25 + ch.Agi*20
 	}
-	w.atlas.DrawFrame(screen, 237, 0, 4, 67, assets.TransNone, 20)
-	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 71)
+	w.atlas.DrawFrame(screen, 237, 0, 4, 64, assets.TransNone, 20)
+	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 68)
 
-	// 2e. Floating golden circular GM button (base.apk.1.1 spans 12..54 x 78..120 => centre 33,92 r=20)
-	vector.DrawFilledCircle(screen, 33, 99, 20, color.RGBA{222, 188, 108, 245}, false)
-	vector.StrokeCircle(screen, 33, 99, 20, 1.4, color.RGBA{255, 246, 206, 255}, false)
-	fb.DrawCentered(screen, "GM", 33, 92, 17, color.RGBA{74, 44, 14, 255}, color.RGBA{255, 246, 210, 120})
+	// 2e. Floating golden circular GM button — measured off base.apk.1.1 in-game:
+	// spans x 10.6..45.6, y 79.4..115 => centre (28,97) r=17.5, "GM" ≈18x7.5 logical
+	vector.DrawFilledCircle(screen, 28, 97, 17.5, color.RGBA{222, 188, 108, 245}, false)
+	vector.StrokeCircle(screen, 28, 97, 17.5, 1.3, color.RGBA{255, 246, 206, 255}, false)
+	fb.DrawCentered(screen, "GM", 28, 92, 11, color.RGBA{74, 44, 14, 255}, color.RGBA{255, 246, 210, 120})
 
 	// 3. TOP-RIGHT MINIMAP COORD BADGE (official common/1002.png pixel digits!) & CRISP MAP NAME
 	coordStr := fmt.Sprintf("%d %d", ch.GX, ch.GY)
@@ -869,8 +874,10 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 		fb.Draw(screen, fmt.Sprintf("FPS:%.0f RAM:%.1fMB #%d", fps, memMB, ch.MapID), 8, 89, 9, color.RGBA{130, 255, 175, 255})
 	}
 	if msg := w.srv.Notice(); msg != "" {
-		w.atlas.DrawFrameScaled(screen, 701, 28, 18, 96, LogicalWidth-36, 24)
-		fb.DrawCentered(screen, msg, LogicalWidth/2, 101, 11, color.RGBA{255, 238, 150, 255}, color.RGBA{0, 0, 0, 255})
+		// 211.ui GLinePanel @0,62 320x32 — the official scrolling notice band, which
+		// sits above the GM disc instead of on top of it.
+		w.atlas.DrawFrameScaled(screen, 701, 28, 4, 62, LogicalWidth-8, 30)
+		fb.DrawCentered(screen, msg, LogicalWidth/2, 70, 11, color.RGBA{255, 238, 150, 255}, color.RGBA{0, 0, 0, 255})
 	}
 }
 

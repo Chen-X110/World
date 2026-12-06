@@ -111,6 +111,9 @@ jobs:
           cp -R assets_pack dist/Payload/WorldOL.app/assets_pack
           cp -R mods dist/Payload/WorldOL.app/mods
           echo "assets files: $(find dist/Payload/WorldOL.app/assets_pack -type f | wc -l)"
+          test -f dist/Payload/WorldOL.app/assets_pack/fonts/NotoSansCJK-Regular.ttc \
+            || { echo "::error::device CJK font missing from the app bundle"; exit 1; }
+          echo "bundled font: $(du -h dist/Payload/WorldOL.app/assets_pack/fonts/NotoSansCJK-Regular.ttc | cut -f1)"
           chmod +x dist/Payload/WorldOL.app/WorldOL
           cd dist
           zip -qry WorldOL-Native-iOS.ipa Payload
