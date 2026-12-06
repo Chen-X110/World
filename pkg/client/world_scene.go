@@ -92,6 +92,7 @@ type WorldScene struct {
 	popups            []*popupModal
 	activeDlg         *server.NPCDialog
 	bagSelIdx         int
+	questRowIDs       []int // mission IDs backing the visible 37.ui 任务 rows
 	overlayBtns       []uiRectBtn
 	hudBtns           []uiRectBtn
 	gmURL             string

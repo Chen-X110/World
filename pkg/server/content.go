@@ -139,6 +139,9 @@ type MissionDef struct {
 	Series string `json:"series"`
 	Level  int    `json:"level"`
 	MapID  int    `json:"mapId"`
+	NpcID  int    `json:"npcId"`
+	RadarGx int   `json:"radarGx"`
+	RadarGy int   `json:"radarGy"`
 	Desc   string `json:"desc"`
 }
 

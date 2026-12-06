@@ -639,6 +639,7 @@ func (w *WorldScene) buildOfficialQuestUI(ch *server.Character) {
 		return
 	}
 	win.Children = nil
+	w.questRowIDs = w.questRowIDs[:0]
 
 	// Base lays the 任务 tab out as code-drawn group bars + row templates taken
 	// from 37.ui lib[0] (280x40: 列1 + 详细 button). Geometry measured off the
@@ -731,6 +732,7 @@ func (w *WorldScene) buildOfficialQuestUI(ch *server.Character) {
 			if q.Group != "" && q.Group != "主线任务" {
 				continue
 			}
+			w.questRowIDs = append(w.questRowIDs, q.ID)
 			addRow(q.Name, "详细", "quest_main_go", q.Done, false)
 			rows++
 		}
@@ -2100,16 +2102,33 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 		w.overlayTab = hit.TagIdx
 		w.rebuildOverlayBtns()
 	case "quest_main_go":
-		targets := [][3]int{{14, 20, 12}, {5, 16, 15}, {1, 19, 15}, {960, 25, 20}, {818, 20, 15}}
-		if hit.TagIdx >= 0 && hit.TagIdx < len(targets) {
-			t := targets[hit.TagIdx]
-			w.closeOverlay()
-			if ch.MapID != t[0] {
-				_ = w.srv.Teleport(t[0], t[1], t[2])
-				w.SyncFromServer()
-			} else {
-				w.walkToGrid(t[1], t[2])
+		// 详细 walks the player to the mission's NPC (lorifix37/quests.json mapId+npcId).
+		if hit.TagIdx < 0 || hit.TagIdx >= len(w.questRowIDs) {
+			return
+		}
+		db := w.srv.Content()
+		m := db.GetMission(w.questRowIDs[hit.TagIdx])
+		if m == nil || m.MapID <= 0 {
+			return
+		}
+		tx, ty := m.RadarGx, m.RadarGy
+		if data := db.MapNPCs[m.MapID]; data != nil {
+			for _, n := range data.NPCs {
+				if n.ID == m.NpcID {
+					tx, ty = n.X, n.Y
+					break
+				}
 			}
+		}
+		if tx <= 0 || ty <= 0 {
+			return
+		}
+		w.closeOverlay()
+		if ch.MapID != m.MapID {
+			_ = w.srv.Teleport(m.MapID, tx, ty)
+			w.SyncFromServer()
+		} else {
+			w.walkToGrid(tx, ty)
 		}
 	case "quest_daily_go":
 		tasks := w.srv.Content().DailyTasks
