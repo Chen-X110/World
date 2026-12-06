@@ -579,11 +579,12 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 					slot.NumText = ""
 				}
 				if i == w.bagSelIdx {
-					clr := server.GradeColorHex(it.Grade)
+					// base prints the 2.ui name strip in plain white regardless of
+					// item grade (verified against the live client), so no /c tag.
 					if it.Count > 1 {
-						selItemName = fmt.Sprintf("/c%s%s/p x %d", clr, it.Name, it.Count)
+						selItemName = fmt.Sprintf("%s x %d", it.Name, it.Count)
 					} else {
-						selItemName = fmt.Sprintf("/c%s%s/p", clr, it.Name)
+						selItemName = it.Name
 					}
 				}
 			} else {
