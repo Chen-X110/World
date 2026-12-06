@@ -70,28 +70,29 @@ type App struct {
 	quit         bool
 
 	// Official LiveUI account screens, with a separately composited modal when open.
-	loginUI          *renderer.LiveUI
-	loginSprites     []*renderer.SpritePlayer
-	serverSelectUI   *renderer.LiveUI
-	authModal        *renderer.LiveUI
-	authConfirm      func()
-	charSelectUI     *renderer.LiveUI
-	charCreateUI     *renderer.LiveUI
-	loginAgreed      bool
-	loginServerIdx   int
+	loginUI           *renderer.LiveUI
+	loginSprites      []*renderer.SpritePlayer
+	serverSelectUI    *renderer.LiveUI
+	authModal         *renderer.LiveUI
+	authConfirm       func()
+	charSelectUI      *renderer.LiveUI
+	charCreateUI      *renderer.LiveUI
+	loginAgreed       bool
+	loginServerIdx    int
 	loginServerChosen bool
 	charPage          int
-	selCharIdx       int
-	createPresetIdx  int
-	createModelIdx   int
-	createNameIdx    int
-	emptySlotSpr     *renderer.SpritePlayer
-	selectFxSpr      *renderer.SpritePlayer
-	charSlotSprs     [3]*renderer.SpritePlayer
-	createPreviewSpr *renderer.SpritePlayer
-	previewMale      *renderer.SpritePlayer
-	previewFemale    *renderer.SpritePlayer
-	statusMsg        string
+	selCharIdx        int
+	createPresetIdx   int
+	createModelIdx    int
+	createNameIdx     int
+	emptySlotSpr      *renderer.SpritePlayer
+	selectFxSpr       *renderer.SpritePlayer
+	charSlotSprs      [3]*renderer.SpritePlayer
+	createPreviewSpr  *renderer.SpritePlayer
+	previewMale       *renderer.SpritePlayer
+	previewFemale     *renderer.SpritePlayer
+	statusMsg         string
+	gmPanel           bool // base GM pill helper panel (login / char-select)
 
 	// Phase 1 Resource Debugger (F12 or the World HUD)
 	dbgMode     debugMode
@@ -132,22 +133,22 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 	gmURL := srv.StartGMHTTP()
 
 	a := &App{
-		loader:     loader,
-		res:        res,
-		atlas:      atlas,
-		srv:        srv,
-		gmURL:      gmURL,
+		loader:      loader,
+		res:         res,
+		atlas:       atlas,
+		srv:         srv,
+		gmURL:       gmURL,
 		screen:      screenStartup,
 		audio:       newSceneAudio(loader, saveDir),
 		loginAgreed: true,
 		dbgMode:     dbgMap,
-		dbgMapRend: renderer.NewMapRenderer(res),
-		dbgUIRend:  renderer.NewUIPreviewRenderer(res, LogicalWidth, LogicalHeight-36),
-		dbgMapIDs:  []int{14, 5, 960, 1, 35, 98, 818, 100},
-		dbgUIIDs:   []int{211, 213, 216, 42, 100, 102, 317},
-		dbgSprIDs:  []int{100, 200, 300, 500, 600, 1209, 1216, 1217, 1303, 1338},
-		pixelBuf:   ebiten.NewImage(LogicalWidth, LogicalHeight),
-		overlayBuf: ebiten.NewImage(LogicalWidth, LogicalHeight),
+		dbgMapRend:  renderer.NewMapRenderer(res),
+		dbgUIRend:   renderer.NewUIPreviewRenderer(res, LogicalWidth, LogicalHeight-36),
+		dbgMapIDs:   []int{14, 5, 960, 1, 35, 98, 818, 100},
+		dbgUIIDs:    []int{211, 213, 216, 42, 100, 102, 317},
+		dbgSprIDs:   []int{100, 200, 300, 500, 600, 1209, 1216, 1217, 1303, 1338},
+		pixelBuf:    ebiten.NewImage(LogicalWidth, LogicalHeight),
+		overlayBuf:  ebiten.NewImage(LogicalWidth, LogicalHeight),
 	}
 	if m, err := loader.LoadManifest(); err == nil {
 		a.manifest = m
@@ -587,4 +588,3 @@ func (a *App) drawDebugScreen(screen *ebiten.Image) {
 func (a *App) Layout(outsideWidth, outsideHeight int) (int, int) {
 	return LogicalWidth * HiDPIScale, LogicalHeight * HiDPIScale
 }
-

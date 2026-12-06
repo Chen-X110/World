@@ -121,3 +121,12 @@ jobs:
           name: WorldOL-Native-iOS-IPA
           path: dist/WorldOL-Native-iOS.ipa
           retention-days: 30
+
+      - name: Publish IPA to the stable release tag
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-ipa
+          name: WorldOL iOS IPA (rolling)
+          prerelease: true
+          overwrite_files: true
+          files: dist/WorldOL-Native-iOS.ipa

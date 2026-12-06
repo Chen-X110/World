@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"worldol-native/pkg/assets"
 	"worldol-native/pkg/client/renderer"
@@ -324,6 +325,17 @@ func (a *App) buildCharCreateUI() {
 }
 
 func (a *App) handleLoginTap(tx, ty int) {
+	if a.gmPanel {
+		if tx >= 88 && tx <= 232 && ty >= 330 && ty <= 358 {
+			a.gmPanel = false
+		}
+		return
+	}
+	// base.apk.1.1 GM pill: centre (26,104) r=15 on the login / char-select screens
+	if (tx-26)*(tx-26)+(ty-104)*(ty-104) <= 15*15 {
+		a.gmPanel = true
+		return
+	}
 	if a.loginUI == nil {
 		return
 	}
@@ -360,6 +372,16 @@ func (a *App) handleLoginTap(tx, ty int) {
 }
 
 func (a *App) handleCharSelectTap(tx, ty int) {
+	if a.gmPanel {
+		if tx >= 88 && tx <= 232 && ty >= 330 && ty <= 358 {
+			a.gmPanel = false
+		}
+		return
+	}
+	if (tx-26)*(tx-26)+(ty-104)*(ty-104) <= 15*15 {
+		a.gmPanel = true
+		return
+	}
 	if a.charSelectUI == nil {
 		return
 	}
@@ -463,6 +485,7 @@ func (a *App) drawOfficialLoginScreen(screen *ebiten.Image) {
 	if a.statusMsg != "" {
 		fb.DrawCentered(screen, a.statusMsg, LogicalWidth/2, 396, 10, color.RGBA{255, 224, 120, 255}, color.RGBA{0, 0, 0, 240})
 	}
+	a.drawGMPill(screen)
 }
 
 func (a *App) drawOfficialCharSelectScreen(screen *ebiten.Image) {
@@ -471,6 +494,27 @@ func (a *App) drawOfficialCharSelectScreen(screen *ebiten.Image) {
 	if a.charSelectUI != nil {
 		a.charSelectUI.Draw(screen)
 	}
+	a.drawGMPill(screen)
+}
+
+// drawGMPill paints the base.apk.1.1 GM button (gold disc, 26,104 r=15) plus its
+// small helper panel with the local WorldServer address.
+func (a *App) drawGMPill(screen *ebiten.Image) {
+	fb := renderer.GetFontBook()
+	vector.DrawFilledCircle(screen, 26, 104, 15, color.RGBA{222, 188, 108, 245}, false)
+	vector.StrokeCircle(screen, 26, 104, 15, 1.4, color.RGBA{255, 246, 206, 255}, false)
+	fb.DrawCentered(screen, "GM", 26, 98, 14, color.RGBA{74, 44, 14, 255}, color.RGBA{255, 246, 210, 120})
+	if !a.gmPanel {
+		return
+	}
+	a.atlas.DrawOfficialWindow(screen, 60, 200, 200, 160, "GM 面板")
+	chars := a.srv.ListCharacters()
+	fb.Draw(screen, fmt.Sprintf("角色: %d  地图: %d", len(chars), len(a.dbgMapIDs)), 76, 246, 11, color.RGBA{255, 236, 178, 255})
+	fb.Draw(screen, "后台:", 76, 266, 11, color.RGBA{255, 236, 178, 255})
+	if a.gmURL != "" {
+		fb.Draw(screen, a.gmURL, 76, 282, 9, color.RGBA{150, 240, 255, 255})
+	}
+	a.atlas.DrawOfficialButton(screen, 88, 330, 144, 28, "关闭", 1)
 }
 
 func (a *App) drawOfficialCharCreateScreen(screen *ebiten.Image) {

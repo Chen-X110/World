@@ -87,9 +87,24 @@ func TestCaptureHUD(t *testing.T) {
 	}
 
 	app := NewAppWithSaveDir(assetsDir, modsDir, saveDir)
-	app.QuickStart()
-	if app.screen != screenWorld {
-		t.Fatalf("quickstart did not reach world (screen=%d)", app.screen)
+	if scr := os.Getenv("WORLDOL_HUD_SCREEN"); scr != "" {
+		switch scr {
+		case "login":
+			app.enterLogin()
+		case "charselect":
+			app.QuickStart()
+			app.enterCharSelect()
+		case "charcreate":
+			app.QuickStart()
+			app.enterCharCreate()
+		default:
+			t.Fatalf("unknown WORLDOL_HUD_SCREEN=%q", scr)
+		}
+	} else {
+		app.QuickStart()
+		if app.screen != screenWorld {
+			t.Fatalf("quickstart did not reach world (screen=%d)", app.screen)
+		}
 	}
 
 	ebiten.SetWindowSize(LogicalWidth*HiDPIScale, LogicalHeight*HiDPIScale)
