@@ -13,7 +13,7 @@ on:
       - "**.md"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ios-ipa:
@@ -67,8 +67,9 @@ jobs:
           # Forwarding an Authorization header onto that signed URL invalidates the
           # signature and yields 403, so the download is done anonymously (public repo).
           curl -L --fail --retry 3 --retry-all-errors -o assets_pack.zip "$ASSETS_URL"
-          rm -rf assets_pack
-          unzip -q assets_pack.zip -d .
+          # Merge over the checked-in tree instead of wiping it: the repo carries
+          # assets_pack/fonts (the device CJK face) which the published zip lacks.
+          unzip -qo assets_pack.zip -d .
           echo "downloaded assets files: $(find assets_pack -type f | wc -l)"
 
       - name: Ensure Go dependencies & install ebitenmobile

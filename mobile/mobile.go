@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -21,6 +22,9 @@ func Init(bundleResourceDir, documentsDir string) {
 		assetsDir := filepath.Join(bundleResourceDir, "assets_pack")
 		modsDir := filepath.Join(bundleResourceDir, "mods")
 		saveDir := filepath.Join(documentsDir, "saves")
+		// The renderer resolves its CJK face through WORLDOL_ASSETS; on iOS the
+		// bundle path is the only way to reach fonts/NotoSansCJK-Regular.ttc.
+		_ = os.Setenv("WORLDOL_ASSETS", assetsDir)
 		appInst = client.NewAppWithSaveDir(assetsDir, modsDir, saveDir)
 		mobile.SetGame(appInst)
 	})

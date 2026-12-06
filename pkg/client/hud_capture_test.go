@@ -107,6 +107,46 @@ func TestCaptureHUD(t *testing.T) {
 		if app.screen != screenWorld {
 			t.Fatalf("quickstart did not reach world (screen=%d)", app.screen)
 		}
+		if ov := os.Getenv("WORLDOL_HUD_OVERLAY"); ov != "" {
+			if app.world == nil {
+				t.Fatalf("no world scene for overlay %q", ov)
+			}
+			switch ov {
+			case "shop":
+				app.world.activeShopID = 4
+				app.world.openOverlayTab(overlayShop, 0)
+			case "bag":
+				app.world.openOverlayTab(overlayBag, 0)
+			case "char":
+				app.world.openOverlayTab(overlayChar, 0)
+			case "mail":
+				app.world.openOverlay(overlayMail)
+			case "quest":
+				app.world.openOverlayTab(overlayQuest, 0)
+			case "social":
+				app.world.openOverlayTab(overlaySocial, 0)
+			case "map":
+				app.world.openOverlayTab(overlayMap, 0)
+			case "chat":
+				app.world.openOverlayTab(overlayChat, 0)
+			case "system":
+				app.world.openOverlay(overlaySystem)
+			case "pet":
+				app.world.openOverlay(overlayPet)
+			case "achieve":
+				app.world.openOverlay(overlayAchieve)
+			case "activity":
+				app.world.openOverlayTab(overlayActivity, 0)
+			case "country":
+				app.world.openOverlay(overlayCountry)
+			case "around":
+				app.world.openOverlayTab(overlayAround, 0)
+			case "docked":
+				// keep the default collapsed dock
+			default:
+				t.Fatalf("unknown WORLDOL_HUD_OVERLAY=%q", ov)
+			}
+		}
 	}
 
 	ebiten.SetWindowSize(LogicalWidth*HiDPIScale, LogicalHeight*HiDPIScale)
