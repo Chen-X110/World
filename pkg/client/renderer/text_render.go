@@ -2,8 +2,10 @@ package renderer
 
 import (
 	"bytes"
+	"fmt"
 	"image/color"
 	"os"
+	"path/filepath"
 	"strings"
 	"runtime"
 	"sync"
@@ -28,6 +30,7 @@ type deferredText struct {
 type FontBook struct {
 	mu       sync.RWMutex
 	src      *text.GoTextFaceSource
+	path     string
 	faces    map[int]*text.GoTextFace
 	loaded   bool
 	hiScale  float64
@@ -51,43 +54,70 @@ func GetFontBook() *FontBook {
 }
 
 func (fb *FontBook) loadSystemCJK() {
+	// Prefer the exact face the Android build of base.apk.1.1 renders with, so the
+	// Windows/iOS ports measure Chinese text identically. NotoSansCJK-Regular.ttc
+	// is pulled straight out of the device's /system/fonts.
 	var candidates []string
+	if p := os.Getenv("WORLDOL_FONT"); p != "" {
+		candidates = append(candidates, p)
+	}
+	if dir := os.Getenv("WORLDOL_ASSETS"); dir != "" {
+		candidates = append(candidates,
+			filepath.Join(dir, "fonts", "NotoSansCJK-Regular.ttc"),
+			filepath.Join(dir, "fonts", "DroidSansFallback.ttf"),
+		)
+	}
+	candidates = append(candidates,
+		filepath.Join("assets_pack", "fonts", "NotoSansCJK-Regular.ttc"),
+		filepath.Join("assets_pack", "fonts", "DroidSansFallback.ttf"),
+	)
 	switch runtime.GOOS {
 	case "windows":
-		candidates = []string{
+		candidates = append(candidates,
 			`C:\Windows\Fonts\msyh.ttc`,
 			`C:\Windows\Fonts\simhei.ttf`,
 			`C:\Windows\Fonts\simfang.ttf`,
 			`C:\Windows\Fonts\STKAITI.TTF`,
-		}
+		)
 	case "ios", "darwin":
-		candidates = []string{
+		candidates = append(candidates,
 			"/System/Library/Fonts/LanguageSupport/PingFang.ttc",
 			"/System/Library/Fonts/Core/PingFang.ttc",
 			"/System/Library/Fonts/Core/STHeiti-Medium.ttc",
 			"/System/Library/Fonts/Hiragino Sans GB.ttc",
-		}
+		)
 	default:
-		candidates = []string{
+		candidates = append(candidates,
 			"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
 			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-		}
+		)
 	}
 	for _, p := range candidates {
 		raw, err := os.ReadFile(p)
 		if err != nil || len(raw) == 0 {
 			continue
 		}
+		if os.Getenv("WORLDOL_FONT_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "font candidate %s (%d bytes)\n", p, len(raw))
+		}
 		if src, err := text.NewGoTextFaceSource(bytes.NewReader(raw)); err == nil && src != nil {
 			fb.src = src
 			fb.loaded = true
+			fb.path = p
 			return
 		}
 		if srcs, err := text.NewGoTextFaceSourcesFromCollection(bytes.NewReader(raw)); err == nil && len(srcs) > 0 {
 			fb.src = srcs[0]
 			fb.loaded = true
+			fb.path = p
+			if os.Getenv("WORLDOL_FONT_DEBUG") != "" {
+				fmt.Fprintf(os.Stderr, "font collection %s -> %d faces\n", p, len(srcs))
+			}
 			return
+		}
+		if os.Getenv("WORLDOL_FONT_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "font candidate %s rejected\n", p)
 		}
 	}
 }
@@ -382,3 +412,6 @@ func (fb *FontBook) DrawRichCenteredLines(screen *ebiten.Image, s string, cx, y 
 	}
 	return curY
 }
+
+// Path reports which font file the book actually loaded, for diagnostics.
+func (fb *FontBook) Path() string { return fb.path }

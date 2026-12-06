@@ -480,12 +480,31 @@ func (a *App) drawOfficialLoginScreen(screen *ebiten.Image) {
 	fb := renderer.GetFontBook()
 	// Exact GameCanvas.java:1098-1099 version & copyright
 	tw, _ := fb.Measure("v36.7", 12)
-	fb.DrawBorder(screen, "v36.7", float64(LogicalWidth)-tw-3, 3, 12, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 230})
-	fb.DrawCentered(screen, "©2011 谷得游戏", LogicalWidth/2, LogicalHeight-18, 12, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 235})
-	if a.statusMsg != "" {
-		fb.DrawCentered(screen, a.statusMsg, LogicalWidth/2, 396, 10, color.RGBA{255, 224, 120, 255}, color.RGBA{0, 0, 0, 240})
-	}
+	fb.DrawBorder(screen, "v36.7", float64(LogicalWidth)-tw-3, 4, 11, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 230})
+	fb.DrawCentered(screen, "©2011 谷得游戏", 159, 543, 15, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 235})
+	a.drawConnectNotice(screen, fb)
 	a.drawGMPill(screen)
+}
+
+// drawConnectNotice reproduces the base.apk.1.1 connection band measured off a
+// MuMu screenshot at logical (66,268) 186x32: cream fill, dark hairlines, black
+// text starting 9px in, and the short progress underline under the middle.
+func (a *App) drawConnectNotice(screen *ebiten.Image, fb *renderer.FontBook) {
+	const bx, by, bw, bh = 66.0, 268.0, 186.0, 32.0
+	vector.DrawFilledRect(screen, bx, by, bw, bh, color.RGBA{255, 231, 165, 255}, false)
+	vector.DrawFilledRect(screen, bx, by, bw, 1.2, color.RGBA{126, 92, 42, 210}, false)
+	vector.DrawFilledRect(screen, bx, by+bh-1.2, bw, 1.2, color.RGBA{126, 92, 42, 210}, false)
+	msg := a.statusMsg
+	if msg == "" {
+		try := a.connectTry
+		if try <= 0 {
+			try = 2
+		}
+		msg = fmt.Sprintf("尝试连接%d,请耐心等候...", try)
+	}
+	fb.Draw(screen, msg, bx+13, by+6, 10, color.RGBA{36, 30, 22, 255})
+	// thin progress underline, measured (130,295) 62x3 in base
+	vector.DrawFilledRect(screen, 130, 294, 62, 2.5, color.RGBA{96, 70, 36, 235}, false)
 }
 
 func (a *App) drawOfficialCharSelectScreen(screen *ebiten.Image) {
@@ -497,13 +516,13 @@ func (a *App) drawOfficialCharSelectScreen(screen *ebiten.Image) {
 	a.drawGMPill(screen)
 }
 
-// drawGMPill paints the base.apk.1.1 GM button (gold disc, 26,104 r=15) plus its
-// small helper panel with the local WorldServer address.
+// drawGMPill paints the base.apk.1.1 GM button (gold disc measured at centre
+// 27.5,98.5 r=18) plus its small helper panel with the local WorldServer URL.
 func (a *App) drawGMPill(screen *ebiten.Image) {
 	fb := renderer.GetFontBook()
-	vector.DrawFilledCircle(screen, 26, 104, 15, color.RGBA{222, 188, 108, 245}, false)
-	vector.StrokeCircle(screen, 26, 104, 15, 1.4, color.RGBA{255, 246, 206, 255}, false)
-	fb.DrawCentered(screen, "GM", 26, 98, 14, color.RGBA{74, 44, 14, 255}, color.RGBA{255, 246, 210, 120})
+	vector.DrawFilledCircle(screen, 27.5, 98.5, 18, color.RGBA{222, 188, 108, 245}, false)
+	vector.StrokeCircle(screen, 27.5, 98.5, 18, 1.4, color.RGBA{255, 246, 206, 255}, false)
+	fb.DrawCentered(screen, "GM", 27.5, 92, 13, color.RGBA{74, 44, 14, 255}, color.RGBA{255, 246, 210, 120})
 	if !a.gmPanel {
 		return
 	}

@@ -282,14 +282,17 @@ func (mr *MapRenderer) DrawWorld(screen *ebiten.Image, atlas *UIAtlas, viewW, vi
 			}
 			atlas.DrawFrame(screen, 11, signFrame, sx, topY-14, assets.TransNone, 33)
 		}
-		if e.Label != "" {
+		// base.apk.1.1 clips entity captions to the world viewport: anything that
+		// would land under the bottom HUD dock (row2 starts at y=468) is culled, so
+		// dock icons never get NPC names bleeding through their transparent holes.
+		if e.Label != "" && topY-13 < 460 {
 			clr := e.LabelClr
 			if clr.A == 0 {
 				clr = color.RGBA{255, 255, 255, 255}
 			}
 			fb.DrawCentered(screen, e.Label, sx, topY-13, 11, clr, color.RGBA{0, 0, 0, 255})
 		}
-		if e.SubLabel != "" {
+		if e.SubLabel != "" && topY-25 < 460 {
 			fb.DrawCentered(screen, e.SubLabel, sx, topY-25, 9, color.RGBA{185, 235, 255, 245}, color.RGBA{0, 0, 0, 240})
 		}
 	}

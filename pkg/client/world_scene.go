@@ -291,8 +291,8 @@ func (w *WorldScene) buildHUDBtns() {
 	//   bottom row 2 (地图/社交/药品/成就/宠物/邮件/系统)     top y = 472
 	row1Y := 520
 	row2Y := 468
-	row1X := 82
-	row2X := 44
+	row1X := 80
+	row2X := 42
 	step := 40
 	collapseFrame := 4 // 收起
 	if !w.dockExpanded {
@@ -311,19 +311,21 @@ func (w *WorldScene) buildHUDBtns() {
 		// Top-right minimap click -> 世界传送地图
 		{x: LogicalWidth - 74, y: 2, w: 72, h: 72, onTap: func() { w.openOverlayTab(overlayMap, 0) }},
 
-		// Left side official icons, base.apk.1.1 measured: 日常(7,181) 消费(2,276) 累积(3,323)
-		{x: 7, y: 181, w: 40, h: 44, iconSet: 510, iconFrame: 27, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
-		{x: 2, y: 276, w: 44, h: 44, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
-		{x: 3, y: 323, w: 44, h: 44, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
+		// Left side official icons, straight out of 211.ui: 510/11 @2,87 /
+		// 510/19 @2,273 / 510/20 @0,320
+		{x: 2, y: 87, w: 38, h: 38, iconSet: 510, iconFrame: 11, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
+		{x: 2, y: 273, w: 40, h: 45, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
+		{x: 0, y: 320, w: 45, h: 45, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
 
-		// Right side column (211.ui: 充值 275,88 / 商城 275,135 / 自动 277,175 / 助手 278,224)
-		{x: 276, y: 89, w: 44, h: 50, iconSet: 508, iconFrame: 29, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
-		{x: 274, y: 139, w: 44, h: 44, iconSet: 510, iconFrame: 9, onTap: func() {
+		// Right side column (211.ui: 充值 275,88 / 商城 275,135 / 自动 277,175 /
+		// 助手 278,224 / 510-3 276,272 / 510-12 277,320)
+		{x: 276, y: 89, w: 44, h: 45, iconSet: 508, iconFrame: 29, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
+		{x: 274, y: 139, w: 45, h: 45, iconSet: 510, iconFrame: 9, onTap: func() {
 			w.activeShopID = 4
 			w.shopSubTab = 0
 			w.openOverlayTab(overlayShop, 0)
 		}},
-		{x: 275, y: 172, w: 44, h: 44, iconSet: 529, iconFrame: 5, onTap: func() {
+		{x: 277, y: 175, w: 45, h: 45, iconSet: 529, iconFrame: 5, onTap: func() {
 			w.autoFight = !w.autoFight
 			if w.autoFight {
 				w.srv.SetNotice("自动战斗：开")
@@ -331,7 +333,9 @@ func (w *WorldScene) buildHUDBtns() {
 				w.srv.SetNotice("自动战斗：关")
 			}
 		}},
-		{x: 279, y: 228, w: 44, h: 44, iconSet: 510, iconFrame: 7, onTap: func() { w.openOverlay(overlayGM) }},
+		{x: 278, y: 224, w: 45, h: 45, iconSet: 510, iconFrame: 7, onTap: func() { w.openOverlay(overlayGM) }},
+		{x: 276, y: 272, w: 45, h: 45, iconSet: 510, iconFrame: 3, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
+		{x: 277, y: 320, w: 45, h: 45, iconSet: 510, iconFrame: 12, onTap: func() { w.openOverlayTab(overlayMail, 0) }},
 
 		// Bottom Row 1 (always visible): 聊天 + 任务 / 背包 / 人物 / 周围 / 领地 / 收起
 		{x: 0, y: row1Y, w: 76, h: 44, onTap: func() { w.openOverlayTab(overlayChat, 0) }},

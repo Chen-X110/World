@@ -93,6 +93,8 @@ type App struct {
 	previewFemale     *renderer.SpritePlayer
 	statusMsg         string
 	gmPanel           bool // base GM pill helper panel (login / char-select)
+	connectTry        int  // base.apk "尝试连接N,请耐心等候..." retry counter
+	noticeTick        int  // frames spent on the login notice band
 
 	// Phase 1 Resource Debugger (F12 or the World HUD)
 	dbgMode     debugMode
@@ -183,6 +185,10 @@ func NewAppWithSaveDir(assetsDir, modsDir, saveDir string) *App {
 func (a *App) enterLogin() {
 	a.screen = screenLogin
 	a.statusMsg = ""
+	if a.connectTry <= 0 {
+		a.connectTry = 2 // base.apk.1.1 starts the notice band at "尝试连接2"
+	}
+	a.noticeTick = 0
 	a.buildLoginUI()
 }
 
@@ -371,6 +377,15 @@ func (a *App) Update() error {
 	case screenLogin:
 		for _, sprite := range a.loginSprites {
 			sprite.Update()
+		}
+		// base.apk.1.1 counts up its connection retry every ~2s on the notice band
+		a.noticeTick++
+		if a.noticeTick >= 120 {
+			a.noticeTick = 0
+			a.connectTry++
+			if a.connectTry > 9 {
+				a.connectTry = 1
+			}
 		}
 		if tapped {
 			a.handleLoginTap(tapX, tapY)

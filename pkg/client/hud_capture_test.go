@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"testing"
 
+	"worldol-native/pkg/client/renderer"
+
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
@@ -55,7 +57,7 @@ func (g *hudCaptureGame) Draw(screen *ebiten.Image) {
 	}
 	g.app.Draw(screen)
 	saveEbitenPNG(screen, g.out)
-	fmt.Println("hud capture written:", g.out)
+	fmt.Println("hud capture written:", g.out, "font:", renderer.GetFontBook().Path())
 	g.done = true
 }
 

@@ -289,11 +289,71 @@ func absInt(a, b int) int {
 	return b - a
 }
 
+// fitScale resamples src to exactly w x h with bilinear filtering. Used to put
+// device screenshots (e.g. 1440x2560) on the same canvas as engine captures
+// (640x1136) so they can be diffed pixel by pixel.
+func fitScale(src image.Image, w, h int) *image.RGBA {
+	b := src.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		fy := (float64(y)+0.5)*float64(sh)/float64(h) - 0.5
+		y0 := int(fy)
+		if fy < 0 {
+			y0 = 0
+		}
+		y1 := y0 + 1
+		if y1 >= sh {
+			y1 = sh - 1
+		}
+		ty := fy - float64(y0)
+		if ty < 0 {
+			ty = 0
+		}
+		for x := 0; x < w; x++ {
+			fx := (float64(x)+0.5)*float64(sw)/float64(w) - 0.5
+			x0 := int(fx)
+			if fx < 0 {
+				x0 = 0
+			}
+			x1 := x0 + 1
+			if x1 >= sw {
+				x1 = sw - 1
+			}
+			tx := fx - float64(x0)
+			if tx < 0 {
+				tx = 0
+			}
+			r00, g00, b00, a00 := src.At(b.Min.X+x0, b.Min.Y+y0).RGBA()
+			r10, g10, b10, a10 := src.At(b.Min.X+x1, b.Min.Y+y0).RGBA()
+			r01, g01, b01, a01 := src.At(b.Min.X+x0, b.Min.Y+y1).RGBA()
+			r11, g11, b11, a11 := src.At(b.Min.X+x1, b.Min.Y+y1).RGBA()
+			lerp := func(a, b, c, d uint32) uint8 {
+				v0 := float64(a)*(1-tx) + float64(b)*tx
+				v1 := float64(c)*(1-tx) + float64(d)*tx
+				return uint8((v0*(1-ty) + v1*ty) / 257)
+			}
+			out.Set(x, y, color.RGBA{
+				lerp(r00, r10, r01, r11),
+				lerp(g00, g10, g01, g11),
+				lerp(b00, b10, b01, b11),
+				lerp(a00, a10, a01, a11),
+			})
+		}
+	}
+	return out
+}
+
 func main() {
 	if len(os.Args) < 3 {
 		die("usage: imgtool resize|crop|side ...")
 	}
 	switch os.Args[1] {
+	case "fit":
+		if len(os.Args) != 6 {
+			die("usage: imgtool fit <in> <out> <w> <h>")
+		}
+		save(os.Args[3], fitScale(load(os.Args[2]), atoi(os.Args[4]), atoi(os.Args[5])))
 	case "resize":
 		if len(os.Args) != 5 {
 			die("usage: imgtool resize <in> <out> <divisor>")
@@ -304,6 +364,11 @@ func main() {
 			die("usage: imgtool crop <in> <out> <x> <y> <w> <h>")
 		}
 		save(os.Args[3], crop(load(os.Args[2]), atoi(os.Args[4]), atoi(os.Args[5]), atoi(os.Args[6]), atoi(os.Args[7])))
+	case "blend":
+		if len(os.Args) != 6 {
+			die("usage: imgtool blend <a> <b> <out> <alphaOfB>")
+		}
+		save(os.Args[4], blend(load(os.Args[2]), load(os.Args[3]), atoi(os.Args[5])))
 	case "side":
 		if len(os.Args) != 5 {
 			die("usage: imgtool side <out> <in1> <in2>")
@@ -395,4 +460,30 @@ func histPrint(src image.Image, lx, ly, lw, lh int, spp float64) {
 	for i := 0; i < len(list) && i < 12; i++ {
 		fmt.Printf("  rgb(%3d,%3d,%3d) x%d\n", list[i].r, list[i].g, list[i].b, list[i].n)
 	}
+}
+
+// blend mixes b over a at pct/100 opacity, for eyeballing alignment drift.
+func blend(a, b image.Image, pct int) *image.RGBA {
+	ab := a.Bounds()
+	bb := b.Bounds()
+	w, h := ab.Dx(), ab.Dy()
+	if bb.Dx() < w {
+		w = bb.Dx()
+	}
+	if bb.Dy() < h {
+		h = bb.Dy()
+	}
+	al := float64(pct) / 100
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r1, g1, b1, _ := a.At(ab.Min.X+x, ab.Min.Y+y).RGBA()
+			r2, g2, b2, _ := b.At(bb.Min.X+x, bb.Min.Y+y).RGBA()
+			mix := func(p, q uint32) uint8 {
+				return uint8((float64(p>>8)*(1-al) + float64(q>>8)*al))
+			}
+			out.Set(x, y, color.RGBA{mix(r1, r2), mix(g1, g2), mix(b1, b2), 255})
+		}
+	}
+	return out
 }
