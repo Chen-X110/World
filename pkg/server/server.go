@@ -17,15 +17,15 @@ import (
 
 // WorldServer is the in-process Go game server (single binary on Windows & iOS).
 type WorldServer struct {
-	mu       sync.RWMutex
+	mu        sync.RWMutex
 	content   *ContentDB
 	res       *assets.Resolver
 	assetsDir string
 	modsDir   string
-	skills   []SkillDefinition
-	savePath string
-	rules    mods.Rules
-	save     AccountSave
+	skills    []SkillDefinition
+	savePath  string
+	rules     mods.Rules
+	save      AccountSave
 
 	activeChar *Character
 	activeMap  *assets.GameMap
@@ -45,10 +45,10 @@ func NewWorldServer(res *assets.Resolver, assetsDir, modsDir, saveDir string) *W
 		res:       res,
 		assetsDir: assetsDir,
 		modsDir:   modsDir,
-		skills:   loadSkills(modsDir),
-		savePath: filepath.Join(saveDir, "save.json"),
-		rules:    mods.LoadRules(modsDir),
-		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
+		skills:    loadSkills(modsDir),
+		savePath:  filepath.Join(saveDir, "save.json"),
+		rules:     mods.LoadRules(modsDir),
+		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 	ws.loadSave()
 	ws.chatLog = []ChatMessage{
@@ -81,6 +81,13 @@ func (ws *WorldServer) Notice() string {
 		return ws.notice
 	}
 	return ""
+}
+
+// SetNotice publishes a short banner message (used by HUD toggles such as 自动战斗).
+func (ws *WorldServer) SetNotice(msg string) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.setNoticeLocked(msg)
 }
 
 func (ws *WorldServer) setNoticeLocked(msg string) {
@@ -305,30 +312,30 @@ func (ws *WorldServer) CreateCharacter(name, race, job string, sex int, startMap
 		sprID = 300
 	}
 	c := &Character{
-		ID:       ws.save.NextCharID,
-		Name:     name,
-		Race:     race,
-		Job:      job,
-		Sex:      sex,
-		SprID:    sprID,
-		Level:    1,
-		Exp:      0,
-		Str:      12,
-		Con:      12,
-		Int:      12,
-		Agi:      12,
-		SkillPts: 10,
-		AttrPts:  3,
-		Gold:     ws.rules.StarterWallet.Gold,
-		Silver:   ws.rules.StarterWallet.Silver,
-		Coins:    ws.rules.StarterWallet.Coins,
-		MapID:     startMapID,
-		GX:        20,
-		GY:        20,
-		Dir:       3,
-		Inventory: buildStarterInventory(ws.content),
-		Equipped:  buildStarterEquipped(ws.content),
-		Storage:   buildStarterStorage(ws.content),
+		ID:              ws.save.NextCharID,
+		Name:            name,
+		Race:            race,
+		Job:             job,
+		Sex:             sex,
+		SprID:           sprID,
+		Level:           1,
+		Exp:             0,
+		Str:             12,
+		Con:             12,
+		Int:             12,
+		Agi:             12,
+		SkillPts:        10,
+		AttrPts:         3,
+		Gold:            ws.rules.StarterWallet.Gold,
+		Silver:          ws.rules.StarterWallet.Silver,
+		Coins:           ws.rules.StarterWallet.Coins,
+		MapID:           startMapID,
+		GX:              20,
+		GY:              20,
+		Dir:             3,
+		Inventory:       buildStarterInventory(ws.content),
+		Equipped:        buildStarterEquipped(ws.content),
+		Storage:         buildStarterStorage(ws.content),
 		ActiveTitle:     "给力！",
 		PetName:         "苍穹神鹰",
 		PetSprID:        500,

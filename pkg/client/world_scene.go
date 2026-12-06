@@ -45,31 +45,32 @@ type WorldScene struct {
 	mapRender   *renderer.MapRenderer
 	spriteCache map[int]*renderer.SpritePlayer
 
-	curMapID    int
-	playerPX    float64
-	playerPY    float64
-	playerMirr  bool
-	playerDir   int // 0=right, 1=left, 2=down, 3=up
-	playerSpr   *renderer.SpritePlayer
-	playerHead  *renderer.SpritePlayer
-	playerPDKey string
-	headMale    *renderer.SpritePlayer
-	headFemale  *renderer.SpritePlayer
-	petSpr      *renderer.SpritePlayer
-	pointerSpr  *renderer.SpritePlayer
-	destFxSpr   *renderer.SpritePlayer
-	path        [][2]int
-	pendingNPC  int
-	battle      *battleScene
+	curMapID       int
+	playerPX       float64
+	playerPY       float64
+	playerMirr     bool
+	playerDir      int // 0=right, 1=left, 2=down, 3=up
+	playerSpr      *renderer.SpritePlayer
+	playerHead     *renderer.SpritePlayer
+	playerPDKey    string
+	headMale       *renderer.SpritePlayer
+	headFemale     *renderer.SpritePlayer
+	petSpr         *renderer.SpritePlayer
+	pointerSpr     *renderer.SpritePlayer
+	destFxSpr      *renderer.SpritePlayer
+	path           [][2]int
+	pendingNPC     int
+	battle         *battleScene
 	battleCooldown int
+	autoFight      bool // 自动战斗 toggle (HUD 529/5 button)
 
-	dockExpanded bool
-	showPerfHUD  bool
-	weather      WeatherSystem
-	overlay      worldOverlay
-	overlayTab   int
-	overlaySel   int
-	pageIdx      int
+	dockExpanded      bool
+	showPerfHUD       bool
+	weather           WeatherSystem
+	overlay           worldOverlay
+	overlayTab        int
+	overlaySel        int
+	pageIdx           int
 	bagTopTab         int  // 0=装备, 1=摆摊, 2=分解, 3=附魔 (2.ui ev=240)
 	bagInStorage      bool // true when viewing 移动仓库 in 2.ui
 	bagStoragePage    int  // 1..9 (移动仓库1..移动仓库9, MoveWarehouse.java)
@@ -84,18 +85,18 @@ type WorldScene struct {
 	shopPreviewKey    string
 	stallSignImg      *ebiten.Image // official common/9.png player stall sign
 	mapRegionIdx      int
-	wmTick       int
-	wmImg        *ebiten.Image
-	liveUI       *renderer.LiveUI
-	subUI        *renderer.LiveUI
-	popups       []*popupModal
-	activeDlg    *server.NPCDialog
-	bagSelIdx    int
-	overlayBtns  []uiRectBtn
-	hudBtns      []uiRectBtn
-	gmURL        string
-	onOpenDebug  func()
-	onBackLogin  func()
+	wmTick            int
+	wmImg             *ebiten.Image
+	liveUI            *renderer.LiveUI
+	subUI             *renderer.LiveUI
+	popups            []*popupModal
+	activeDlg         *server.NPCDialog
+	bagSelIdx         int
+	overlayBtns       []uiRectBtn
+	hudBtns           []uiRectBtn
+	gmURL             string
+	onOpenDebug       func()
+	onBackLogin       func()
 }
 
 func NewWorldScene(srv *server.WorldServer, res *assets.Resolver, atlas *renderer.UIAtlas, gmURL string, onOpenDebug, onBackLogin func()) *WorldScene {
@@ -283,9 +284,16 @@ func (w *WorldScene) centerCameraOnPlayer() {
 }
 
 func (w *WorldScene) buildHUDBtns() {
-	// Exact official 211.ui coordinates matching base.apk.1.1 screenshot!
-	row1Y := LogicalHeight - 50
-	row2Y := LogicalHeight - 102
+	// Coordinates measured off base.apk.1.1 (1440x2560 shot, 4.5 device px per
+	// logical px) with tools/matchimg + tools/sprfind, so every dock icon lands
+	// on the same pixel as the official client:
+	//   bottom row 1 (聊天 + 任务/背包/人物/周围/领地/收起) top y = 524
+	//   bottom row 2 (地图/社交/药品/成就/宠物/邮件/系统)     top y = 472
+	row1Y := 520
+	row2Y := 468
+	row1X := 82
+	row2X := 44
+	step := 40
 	collapseFrame := 4 // 收起
 	if !w.dockExpanded {
 		collapseFrame = 5 // 菜单
@@ -296,32 +304,43 @@ func (w *WorldScene) buildHUDBtns() {
 		{x: 2, y: 2, w: 54, h: 52, onTap: func() { w.openOverlayTab(overlayChar, 0) }},
 		// Top-left pet box click -> 宠物伙伴
 		{x: 106, y: 7, w: 72, h: 42, onTap: func() { w.openOverlay(overlayPet) }},
-		// Floating gold GM pill right under portrait (matching base.apk.1.1!)
-		{x: 6, y: 44, w: 24, h: 24, onTap: func() { w.openOverlay(overlayGM) }},
+		// 队伍 (official 510/24, base lands at logical 44,88 right of the GM pill)
+		{x: 44, y: 88, w: 44, h: 44, iconSet: 510, iconFrame: 24, onTap: func() { w.openOverlayTab(overlaySocial, 0) }},
+		// Floating gold GM pill right under portrait (centre 33,99 r=20)
+		{x: 13, y: 79, w: 40, h: 40, onTap: func() { w.openOverlay(overlayGM) }},
 		// Top-right minimap click -> 世界传送地图
 		{x: LogicalWidth - 74, y: 2, w: 72, h: 72, onTap: func() { w.openOverlayTab(overlayMap, 0) }},
 
-		// Left side official icons (日常=510[27] / 消费=510[19] / 累积=510[20], verified from common/510.fr!)
-		{x: 2, y: 196, w: 44, h: 44, iconSet: 510, iconFrame: 27, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
-		{x: 2, y: 286, w: 44, h: 44, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
-		{x: 2, y: 334, w: 44, h: 44, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
+		// Left side official icons, base.apk.1.1 measured: 日常(7,181) 消费(2,276) 累积(3,323)
+		{x: 7, y: 181, w: 40, h: 44, iconSet: 510, iconFrame: 27, onTap: func() { w.openOverlayTab(overlayActivity, 0) }},
+		{x: 2, y: 276, w: 44, h: 44, iconSet: 510, iconFrame: 19, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
+		{x: 3, y: 323, w: 44, h: 44, iconSet: 510, iconFrame: 20, onTap: func() { w.openOverlayTab(overlayActivity, 2) }},
 
-		// Right side official icons (充值 / 商城 — UIAction.java:2135 doBrowseShop(4) -> 42.ui!)
-		{x: LogicalWidth - 44, y: 92, w: 44, h: 50, iconSet: 508, iconFrame: 29, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
-		{x: LogicalWidth - 44, y: 142, w: 44, h: 44, iconSet: 510, iconFrame: 9, onTap: func() {
+		// Right side column (211.ui: 充值 275,88 / 商城 275,135 / 自动 277,175 / 助手 278,224)
+		{x: 276, y: 89, w: 44, h: 50, iconSet: 508, iconFrame: 29, onTap: func() { w.openOverlayTab(overlayActivity, 1) }},
+		{x: 274, y: 139, w: 44, h: 44, iconSet: 510, iconFrame: 9, onTap: func() {
 			w.activeShopID = 4
 			w.shopSubTab = 0
 			w.openOverlayTab(overlayShop, 0)
 		}},
+		{x: 275, y: 172, w: 44, h: 44, iconSet: 529, iconFrame: 5, onTap: func() {
+			w.autoFight = !w.autoFight
+			if w.autoFight {
+				w.srv.SetNotice("自动战斗：开")
+			} else {
+				w.srv.SetNotice("自动战斗：关")
+			}
+		}},
+		{x: 279, y: 228, w: 44, h: 44, iconSet: 510, iconFrame: 7, onTap: func() { w.openOverlay(overlayGM) }},
 
 		// Bottom Row 1 (always visible): 聊天 + 任务 / 背包 / 人物 / 周围 / 领地 / 收起
-		{x: 0, y: row1Y + 4, w: 76, h: 44, onTap: func() { w.openOverlayTab(overlayChat, 0) }},
-		{x: 78, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 0, onTap: func() { w.openOverlayTab(overlayQuest, 0) }},   // 任务
-		{x: 118, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 1, onTap: func() { w.openOverlayTab(overlayBag, 0) }},    // 背包
-		{x: 158, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 2, onTap: func() { w.openOverlayTab(overlayChar, 0) }},   // 人物
-		{x: 198, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 3, onTap: func() { w.openOverlayTab(overlayAround, 0) }}, // 周围
-		{x: 238, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 10, onTap: func() { w.openOverlay(overlayCountry) }},     // 领地
-		{x: 278, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: collapseFrame, onTap: func() {
+		{x: 0, y: row1Y, w: 76, h: 44, onTap: func() { w.openOverlayTab(overlayChat, 0) }},
+		{x: row1X, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 0, onTap: func() { w.openOverlayTab(overlayQuest, 0) }},           // 任务
+		{x: row1X + step, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 1, onTap: func() { w.openOverlayTab(overlayBag, 0) }},      // 背包
+		{x: row1X + 2*step, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 2, onTap: func() { w.openOverlayTab(overlayChar, 0) }},   // 人物
+		{x: row1X + 3*step, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 3, onTap: func() { w.openOverlayTab(overlayAround, 0) }}, // 周围
+		{x: row1X + 4*step, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: 10, onTap: func() { w.openOverlay(overlayCountry) }},     // 领地
+		{x: row1X + 5*step, y: row1Y, w: 40, h: 50, iconSet: 508, iconFrame: collapseFrame, onTap: func() {
 			w.dockExpanded = !w.dockExpanded
 			w.buildHUDBtns()
 		}},
@@ -330,17 +349,17 @@ func (w *WorldScene) buildHUDBtns() {
 	if w.dockExpanded {
 		// Bottom Row 2 (official 211.ui GWindow ev=3): 地图 / 社交 / 药品 / 成就 / 宠物 / 邮件 / 系统
 		btns = append(btns,
-			uiRectBtn{x: 38, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 21, onTap: func() { w.openOverlayTab(overlayMap, 0) }},   // 地图
-			uiRectBtn{x: 78, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 12, onTap: func() { w.openOverlayTab(overlaySocial, 0) }}, // 社交
-			uiRectBtn{x: 118, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 11, onTap: func() {
+			uiRectBtn{x: row2X, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 21, onTap: func() { w.openOverlayTab(overlayMap, 0) }},           // 地图
+			uiRectBtn{x: row2X + step, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 12, onTap: func() { w.openOverlayTab(overlaySocial, 0) }}, // 社交
+			uiRectBtn{x: row2X + 2*step, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 11, onTap: func() {
 				w.activeShopID = 202
 				w.shopSubTab = 0
 				w.openOverlayTab(overlayShop, 0)
 			}}, // 药品
-			uiRectBtn{x: 158, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 28, onTap: func() { w.openOverlay(overlayAchieve) }},     // 成就
-			uiRectBtn{x: 198, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 8, onTap: func() { w.openOverlay(overlayPet) }},          // 宠物
-			uiRectBtn{x: 238, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 9, onTap: func() { w.openOverlay(overlayMail) }},         // 邮件
-			uiRectBtn{x: 278, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 7, onTap: func() { w.openOverlay(overlaySystem) }},       // 系统
+			uiRectBtn{x: row2X + 3*step, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 28, onTap: func() { w.openOverlay(overlayAchieve) }}, // 成就
+			uiRectBtn{x: row2X + 4*step, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 8, onTap: func() { w.openOverlay(overlayPet) }},      // 宠物
+			uiRectBtn{x: row2X + 5*step, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 9, onTap: func() { w.openOverlay(overlayMail) }},     // 邮件
+			uiRectBtn{x: row2X + 6*step, y: row2Y, w: 40, h: 50, iconSet: 508, iconFrame: 7, onTap: func() { w.openOverlay(overlaySystem) }},   // 系统
 		)
 	}
 	w.hudBtns = btns
@@ -620,6 +639,24 @@ func (w *WorldScene) Update() {
 		}
 	}
 
+	// 自动战斗: with the toggle on, engage the closest monster once the settlement
+	// cooldown is over (official 529/5 自动 button behavior).
+	if w.autoFight && w.battle == nil && w.battleCooldown == 0 && w.overlay == overlayNone {
+		best, bestDist := 0, 6.0
+		for _, n := range w.srv.CurrentMapNPCs() {
+			if n.NPCType != 1 || !isVisibleMapNPC(n) {
+				continue
+			}
+			d := math.Hypot(float64(n.X)-w.playerPX/assets.MapTileSize, float64(n.Y)-w.playerPY/assets.MapTileSize)
+			if d < bestDist {
+				best, bestDist = n.ID, d
+			}
+		}
+		if best != 0 {
+			w.startBattle(best)
+		}
+	}
+
 	w.centerCameraOnPlayer()
 }
 
@@ -749,7 +786,10 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	}
 	// Crisp official common/1002.png pixel digits for Player Level & VIP "0"
 	w.atlas.DrawPixelDigitsCentered(screen, 1002, fmt.Sprintf("%d", ch.Level), 29, 44)
-	w.atlas.DrawPixelDigitsCentered(screen, 1002, "0", 48, 5)
+	// VIP badge: dark rounded plate with light rim, white "0" (base.apk.1.1 at 43..58 x 5..17)
+	vector.DrawFilledRect(screen, 43, 5, 15, 12, color.RGBA{18, 18, 20, 235}, false)
+	vector.StrokeRect(screen, 43.5, 5.5, 14, 11, 1, color.RGBA{205, 205, 205, 235}, false)
+	w.atlas.DrawPixelDigitsCentered(screen, 1002, "0", 50, 7)
 
 	// 2b. Official metallic HP / MP / EXP bars (common/707.png frames 1, 2, 3, 4)
 	hpRatio := float64(ch.HP) / float64(max(1, ch.MaxHP))
@@ -766,21 +806,24 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	w.atlas.DrawFrameClippedW(screen, 707, 4, 61, 40, expRatio)
 
 	// 2c. Official Pet golden frame + pet portrait + 3 mini bars (common/707.png)
-	w.atlas.DrawFrame(screen, 707, 0, 106, 7, assets.TransNone, 20)
-	if w.petSpr != nil {
-		w.petSpr.Draw(screen, 122, 33, false)
+	//     GameCanvas only paints the pet box while a pet is out (PetActive).
+	if ch.PetActive {
+		w.atlas.DrawFrame(screen, 707, 0, 106, 7, assets.TransNone, 20)
+		if w.petSpr != nil {
+			w.petSpr.Draw(screen, 122, 33, false)
+		}
+		petLv := ch.PetLevel
+		if petLv <= 0 {
+			petLv = 9
+		}
+		w.atlas.DrawPixelDigitsCentered(screen, 1002, fmt.Sprintf("%d", petLv), 122, 39)
+		w.atlas.DrawFrame(screen, 707, 5, 141, 14, assets.TransNone, 20)
+		w.atlas.DrawFrameClippedW(screen, 707, 6, 144, 17, 1.0)
+		w.atlas.DrawFrame(screen, 707, 5, 141, 24, assets.TransNone, 20)
+		w.atlas.DrawFrameClippedW(screen, 707, 7, 144, 27, 1.0)
+		w.atlas.DrawFrame(screen, 707, 5, 141, 34, assets.TransNone, 20)
+		w.atlas.DrawFrameClippedW(screen, 707, 8, 144, 37, 0.5)
 	}
-	petLv := ch.PetLevel
-	if petLv <= 0 {
-		petLv = 9
-	}
-	w.atlas.DrawPixelDigitsCentered(screen, 1002, fmt.Sprintf("%d", petLv), 122, 39)
-	w.atlas.DrawFrame(screen, 707, 5, 141, 14, assets.TransNone, 20)
-	w.atlas.DrawFrameClippedW(screen, 707, 6, 144, 17, 1.0)
-	w.atlas.DrawFrame(screen, 707, 5, 141, 24, assets.TransNone, 20)
-	w.atlas.DrawFrameClippedW(screen, 707, 7, 144, 27, 1.0)
-	w.atlas.DrawFrame(screen, 707, 5, 141, 34, assets.TransNone, 20)
-	w.atlas.DrawFrameClippedW(screen, 707, 8, 144, 37, 0.5)
 
 	// 2d. Official 战斗力 flame banner (common/237.png) + gold pixel digits (common/238.png)
 	power := ch.CombatPower
@@ -790,10 +833,10 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	w.atlas.DrawFrame(screen, 237, 0, 4, 67, assets.TransNone, 20)
 	w.atlas.DrawPixelDigits(screen, 238, fmt.Sprintf("%d", power), 55, 71)
 
-	// 2e. Floating golden circular GM button cleanly above 战斗力 (1:1 with MuMu base.apk.1.1!)
-	vector.DrawFilledCircle(screen, 17, 54, 10, color.RGBA{222, 188, 108, 240}, false)
-	vector.StrokeCircle(screen, 17, 54, 10, 1, color.RGBA{255, 242, 186, 255}, false)
-	fb.DrawCentered(screen, "GM", 17, 49, 8, color.RGBA{42, 24, 6, 255}, color.RGBA{255, 244, 200, 120})
+	// 2e. Floating golden circular GM button (base.apk.1.1 spans 12..54 x 78..120 => centre 33,92 r=20)
+	vector.DrawFilledCircle(screen, 33, 99, 20, color.RGBA{222, 188, 108, 245}, false)
+	vector.StrokeCircle(screen, 33, 99, 20, 1.4, color.RGBA{255, 246, 206, 255}, false)
+	fb.DrawCentered(screen, "GM", 33, 92, 17, color.RGBA{74, 44, 14, 255}, color.RGBA{255, 246, 210, 120})
 
 	// 3. TOP-RIGHT MINIMAP COORD BADGE (official common/1002.png pixel digits!) & CRISP MAP NAME
 	coordStr := fmt.Sprintf("%d %d", ch.GX, ch.GY)
@@ -804,10 +847,11 @@ func (w *WorldScene) DrawBase(screen *ebiten.Image, fps float64, memMB float64) 
 	fb.DrawCentered(screen, mapTitle, float64(LogicalWidth-40), 75, 11, color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 255})
 
 	// 4. OFFICIAL FLOATING SIDE & BOTTOM ICON DOCKS (508.png + 510.png + 701.png[38]!)
-	row1Y := LogicalHeight - 50
-	w.atlas.DrawFrame(screen, 701, 38, 8, float64(row1Y+22), assets.TransNone, 20)
-	w.atlas.DrawFrame(screen, 508, 13, 0, float64(row1Y+5), assets.TransNone, 20)
-	fb.DrawBorder(screen, "聊天", 35, float64(row1Y+28), 11, color.RGBA{240, 242, 248, 255}, color.RGBA{0, 0, 0, 255})
+	// 聊天 button: official 508/13 mascot (bubble + orange face) at logical(3,525),
+	// the 701/38 plate is drawn scaled into the base's measured 45x17 box at (25,543).
+	w.atlas.DrawFrame(screen, 508, 13, 3, 525, assets.TransNone, 20)
+	w.atlas.DrawFrameScaled(screen, 701, 38, 25, 543, 45, 17)
+	fb.DrawBorder(screen, "聊天", 33, 547, 11, color.RGBA{240, 244, 240, 255}, color.RGBA{0, 0, 0, 255})
 
 	for _, b := range w.hudBtns {
 		if b.iconSet > 0 {
