@@ -225,7 +225,10 @@ func TestCaptureModule2Visuals(t *testing.T) {
 		t.Skip("set WORLDOL_CAPTURE_M2=<dir> to run GPU visual capture")
 	}
 	_ = os.MkdirAll(outDir, 0755)
-	assetsDir := `E:\Project\World\src\assets_pack`
+	assetsDir := os.Getenv("WORLDOL_ASSETS")
+	if assetsDir == "" {
+		assetsDir = `assets_pack`
+	}
 	res := assets.NewResolver(assets.NewLoader(assetsDir))
 	srv := server.NewWorldServer(res, assetsDir, t.TempDir(), t.TempDir())
 	ch, err := srv.CreateCharacter("剑心无尘", "东方", "侠客", 0, 14)
