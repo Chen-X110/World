@@ -18,6 +18,10 @@ import (
 )
 
 const (
+	// base.apk.1.1 lays its UI out in a 320x568 space (iPhone-5 era canvas) and
+	// then scales 1.125x to fill a 360x640 dp surface. Verified by locating the
+	// official 508/29 充值 frame: base art lands at logical(312,99) on a 360x640
+	// shot = (315,88) here, i.e. the .ui bound itself. Keep 320x568.
 	LogicalWidth  = 320
 	LogicalHeight = 568
 	HiDPIScale    = 2
