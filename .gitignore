@@ -28,3 +28,4 @@ assets_pack/common/*
 !assets_pack/common/508.fr
 !assets_pack/common/510.png
 !assets_pack/common/510.fr
+/pkg/client/saves/

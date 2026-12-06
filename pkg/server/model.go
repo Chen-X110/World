@@ -45,6 +45,10 @@ type Character struct {
 	ID              int                 `json:"id"`
 	Name            string              `json:"name"`
 	Race            string              `json:"race"`
+	Faction         string              `json:"faction,omitempty"`  // 阵营 (3.ui ev=14)
+	Hometown        string              `json:"hometown,omitempty"` // 属地 (3.ui ev=92)
+	Country         string              `json:"country,omitempty"`  // 国家 (3.ui ev=17)
+	Rank            string              `json:"rank,omitempty"`     // 官阶 (3.ui ev=16)
 	Job             string              `json:"job"`
 	Sex             int                 `json:"sex"` // 0=男(SPR 100), 1=女(SPR 300)
 	SprID           int                 `json:"sprId"`
@@ -59,6 +63,7 @@ type Character struct {
 	Con             int                 `json:"con"`
 	Int             int                 `json:"int"`
 	Agi             int                 `json:"agi"`
+	Wis             int                 `json:"wis,omitempty"` // 感知 (3.ui ev=28)
 	AtkMin          int                 `json:"atkMin,omitempty"`
 	AtkMax          int                 `json:"atkMax,omitempty"`
 	DefStr          int                 `json:"defStr,omitempty"`
@@ -91,6 +96,7 @@ type Character struct {
 	PetTraining     map[int]PetProgress `json:"petTraining,omitempty"`
 	ClaimedMails    map[string]bool     `json:"claimedMails,omitempty"`
 	ClaimedAchieves map[string]bool     `json:"claimedAchieves,omitempty"`
+	QuestLog        []QuestEntry        `json:"questLog,omitempty"` // 任务面板 (37.ui) 已接/已完成任务
 	SignedDays      int                 `json:"signedDays,omitempty"`
 	VIPLevel        int                 `json:"vipLevel,omitempty"`
 	VIPExp          int64               `json:"vipExp,omitempty"`
@@ -103,6 +109,17 @@ type AccountSave struct {
 	LastCharID int          `json:"lastCharId"`
 	NextCharID int          `json:"nextCharId"`
 	Characters []*Character `json:"characters"`
+}
+
+// QuestEntry is one row of the official 任务 panel (37.ui):
+// 主线任务 / 支线任务 group header + quest name + 完成 state.
+type QuestEntry struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Group string `json:"group,omitempty"` // 主线任务 / 支线任务
+	Done  bool   `json:"done,omitempty"`
+	Step  int    `json:"step,omitempty"` // 当前进度
+	Total int    `json:"total,omitempty"`
 }
 
 // LiveAIPlayer represents a roaming AI citizen in the current map.

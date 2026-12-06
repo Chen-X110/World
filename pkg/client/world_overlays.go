@@ -607,7 +607,7 @@ func (w *WorldScene) buildOfficialBagUI(ch *server.Character) {
 			selItemName = "点击选中物品，再次点击打开操作菜单"
 		}
 	}
-	lu.SetText(231, selItemName)
+	lu.SetText(31, selItemName) // 2.ui ev=38 slot row / ev=31 name strip
 	lu.SetText(907, formatCompactNum(ch.Gold))
 	lu.SetText(908, formatCompactNum(ch.Silver))
 	lu.SetText(909, formatCompactNum(ch.Coins))
@@ -631,66 +631,137 @@ func (w *WorldScene) buildOfficialQuestUI(ch *server.Character) {
 			c.Clickable = true
 		}
 	}
-	if win := lu.Find(1); win != nil {
-		win.Children = nil
-		if w.overlayTab == 0 {
-			titles := []string{
-				"[主线] 拜访新月古镇广场财神爷 (前往)",
-				"[主线] 前往新月古镇武器与防具商 (前往)",
-				"[主线] 探索新手村与百草林 (前往)",
-				"[支线] 挑战太阳城荣耀广场 (前往)",
-				"[支线] 深入主墓室探索宝藏 (前往)",
+	win := lu.Find(1)
+	if win == nil {
+		lu.Layout()
+		w.liveUI = lu
+		return
+	}
+	win.Children = nil
+
+	// Base lays the 任务 tab out as code-drawn group bars + row templates taken
+	// from 37.ui lib[0] (280x40: 列1 + 详细 button). Geometry measured off the
+	// real client: bar 25 tall, row 27 tall, 4px gaps, list starts 4px inside
+	// ev=1 (15,47 290x418).
+	const barH, rowH, gap, listW = 25, 27, 4, 290
+	curY := 4
+	idx := 0
+
+	addBar := func(title string, fill, edge, text uint32) {
+		bar := lu.CloneLib(2)
+		if bar == nil {
+			return
+		}
+		bar.VmData[2], bar.VmData[3] = 0, int32(curY)
+		bar.VmData[4], bar.VmData[5] = listW, barH
+		bar.NoLayout = true
+		fc, fa := fill&0xFFFFFF, fill&0xFF000000
+		ec := edge & 0xFFFFFF
+		bar.Paint = func(dst *ebiten.Image, x, y, w, h int) {
+			fillRGBA := color.RGBA{uint8(fc >> 16), uint8(fc >> 8), uint8(fc), uint8(fa >> 24)}
+			edgeRGBA := color.RGBA{uint8(ec >> 16), uint8(ec >> 8), uint8(ec), 255}
+			vector.DrawFilledRect(dst, float32(x), float32(y), float32(w), float32(h), edgeRGBA, false)
+			vector.DrawFilledRect(dst, float32(x+1), float32(y+1), float32(w-2), float32(h-2), fillRGBA, false)
+			// top bevel highlight + bottom shadow, matching base's inline bar
+			hi := color.RGBA{255, 255, 255, 38}
+			vector.DrawFilledRect(dst, float32(x+1), float32(y+1), float32(w-2), 1, hi, false)
+			sh := color.RGBA{0, 0, 0, 70}
+			vector.DrawFilledRect(dst, float32(x+1), float32(y+h-2), float32(w-2), 1, sh, false)
+			// end ornaments (small gold triangles at both inner ends)
+			for _, ox := range []int{x + 3, x + w - 9} {
+				for i := 0; i < 5; i++ {
+					vector.DrawFilledRect(dst, float32(ox+i), float32(y+5+i), 1, float32(h-10-2*i), edgeRGBA, false)
+				}
 			}
-			for i, t := range titles {
-				row := lu.CloneLib(0)
-				if row == nil {
-					continue
-				}
-				row.Tag = "quest_main_go"
-				row.TagIdx = i
-				row.Clickable = true
-				if l7 := renderer.FindNodeByEvent(row, 7); l7 != nil {
-					l7.Text = t
-					l7.Tag = "quest_main_go"
-					l7.TagIdx = i
-					l7.Clickable = true
-				}
-				if l9 := renderer.FindNodeByEvent(row, 9); l9 != nil {
-					l9.Text = "前往"
-					l9.Tag = "quest_main_go"
-					l9.TagIdx = i
-					l9.Clickable = true
-				}
-				win.Children = append(win.Children, row)
+		}
+		if l := renderer.FindNodeByEvent(bar, 15); l != nil {
+			l.Text = title
+			l.TextColor = int32(text)
+			l.TextAnchor = 3
+		}
+		win.Children = append(win.Children, bar)
+		curY += barH + gap
+	}
+
+	addRow := func(name, btn, tag string, done, hi bool) {
+		row := lu.CloneLib(0)
+		if row == nil {
+			return
+		}
+		row.VmData[2], row.VmData[3] = 0, int32(curY)
+		row.VmData[4], row.VmData[5] = listW, rowH
+		row.NoLayout = true
+		row.Focused = hi
+		row.Tag = tag
+		row.TagIdx = idx
+		row.Clickable = true
+		if l7 := renderer.FindNodeByEvent(row, 7); l7 != nil {
+			l7.Text = name
+			if done {
+				l7.Text = name + "/c00CC00[完成]/p"
 			}
-		} else {
-			tasks := w.srv.Content().DailyTasks
-			for i := 0; i < min(8, len(tasks)); i++ {
-				row := lu.CloneLib(0)
-				if row == nil {
-					continue
-				}
-				row.Tag = "quest_daily_go"
-				row.TagIdx = i
-				row.Clickable = true
-				if l7 := renderer.FindNodeByEvent(row, 7); l7 != nil {
-					l7.Text = fmt.Sprintf("[%s] %s (Lv.%d)", tasks[i].H5TypeName, tasks[i].Name, tasks[i].ProposalLevel)
-					l7.Tag = "quest_daily_go"
-					l7.TagIdx = i
-					l7.Clickable = true
-				}
-				if l9 := renderer.FindNodeByEvent(row, 9); l9 != nil {
-					l9.Text = "前往"
-					l9.Tag = "quest_daily_go"
-					l9.TagIdx = i
-					l9.Clickable = true
-				}
-				win.Children = append(win.Children, row)
+			l7.TextColor = 0xFFFFFF
+			l7.Tag = tag
+			l7.TagIdx = idx
+			l7.Clickable = true
+		}
+		if l9 := renderer.FindNodeByEvent(row, 9); l9 != nil {
+			l9.Text = btn
+			l9.Tag = tag
+			l9.TagIdx = idx
+			l9.Clickable = true
+		}
+		win.Children = append(win.Children, row)
+		curY += rowH + gap
+		idx++
+	}
+
+	if w.overlayTab == 0 {
+		// 挑战任务(n/m) group — official counts come from the challenge board.
+		chDone, chTotal := w.questChallengeCounts(ch)
+		addBar(fmt.Sprintf("挑战任务(%d/%d)", chDone, chTotal),
+			0xFF3E3544, 0xFF8A6A3A, 0xFFD9BA79)
+		addRow("全部完成", "查看", "quest_all_go", false, true)
+
+		// 主线任务 group — the character's own quest log.
+		addBar("主线任务", 0xFF743642, 0xFF9A6A3A, 0xFFE8A0A0)
+		rows := 0
+		for _, q := range ch.QuestLog {
+			if q.Group != "" && q.Group != "主线任务" {
+				continue
 			}
+			addRow(q.Name, "详细", "quest_main_go", q.Done, false)
+			rows++
+		}
+		if rows == 0 {
+			addRow("暂无可接任务", "详细", "quest_main_go", false, false)
+		}
+	} else {
+		tasks := w.srv.Content().DailyTasks
+		addBar(fmt.Sprintf("日常活动(%d)", len(tasks)), 0xFF3E3544, 0xFF8A6A3A, 0xFFD9BA79)
+		for i := 0; i < min(8, len(tasks)); i++ {
+			addRow(fmt.Sprintf("%s (Lv.%d)", tasks[i].Name, tasks[i].ProposalLevel), "前往", "quest_daily_go", false, false)
+		}
+		if len(tasks) == 0 {
+			addRow("今日活动已全部完成", "查看", "quest_daily_go", true, false)
 		}
 	}
 	lu.Layout()
 	w.liveUI = lu
+}
+
+// questChallengeCounts returns the 挑战任务 progress shown in the 37.ui header.
+func (w *WorldScene) questChallengeCounts(ch *server.Character) (int, int) {
+	done, total := 0, 0
+	for _, q := range ch.QuestLog {
+		if q.Group == "挑战任务" {
+			total++
+			if q.Done {
+				done++
+			}
+		}
+	}
+	return done, total
 }
 
 // =========================================================================
@@ -1252,15 +1323,27 @@ func (w *WorldScene) buildOfficialCharUI(ch *server.Character) {
 		}
 	}
 
-	mapName := w.srv.Content().MapDisplayName(ch.MapID)
+	dash := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	faction := ch.Faction
+	if faction == "" {
+		faction = ch.Race
+	}
 	lu.SetText(52, ch.Name)
 	lu.SetText(91, fmt.Sprintf("%d级%s", ch.Level, ch.Job))
-	lu.SetText(92, mapName)
-	lu.SetText(14, "东方")
+	lu.SetText(92, dash(ch.Hometown))
+	lu.SetText(14, dash(faction))
 	lu.SetText(51, fmt.Sprintf("%d", ch.ID))
-	setNum(17, "世界OL")
-	setNum(16, "平民")
+	setNum(17, dash(ch.Country))
+	setNum(16, dash(ch.Rank))
 	lu.SetTextExact("85", fmt.Sprintf("%d", ch.AttrPts))
+	// 3.ui ships a 确定 button (ev=44) for the sample layout; base shows no such
+	// button in the 基本 tab, so hide it the way the official client does.
+	lu.SetVisible(44, false)
 
 	setBar := func(barEv, txtEv int32, cur, maxV int64) {
 		shown := maxV
@@ -1288,7 +1371,7 @@ func (w *WorldScene) buildOfficialCharUI(ch *server.Character) {
 		{25, "体质", ch.Con, "con"},
 		{26, "敏捷", ch.Agi, "agi"},
 		{27, "智力", ch.Int, "int"},
-		{28, "感知", 0, ""},
+		{28, "感知", ch.Wis, "wis"},
 	}
 	for i, r := range rows {
 		line := lu.Find(r.ev)
@@ -1299,10 +1382,10 @@ func (w *WorldScene) buildOfficialCharUI(ch *server.Character) {
 			nm.Text = r.name
 		}
 		if cur := renderer.FindNodeByEvent(line, 41); cur != nil {
-			cur.Text = fmt.Sprintf("%d(%d)", r.val, r.val)
+			cur.Text = fmt.Sprintf("%d", r.val)
 		}
 		if cost := renderer.FindNodeByEvent(line, 42); cost != nil {
-			cost.Text = "1000"
+			cost.Text = fmt.Sprintf("%d", r.val)
 			cost.NumText = ""
 		}
 		if minus := renderer.FindNodeByEvent(line, 19); minus != nil {
@@ -1317,9 +1400,16 @@ func (w *WorldScene) buildOfficialCharUI(ch *server.Character) {
 		}
 	}
 
-	// 角色立绘 (GGameIcon ev=7)
-	if ic := lu.Find(7); ic != nil {
-		ic.Sprite = w.getComparePaperDoll(ch, server.BagItem{})
+	// 角色立绘 (GGameIcon ev=7): base shows the live paper-doll including the
+	// mount, so use the same sprite the world scene wears.
+	w.rebuildPlayerPaperDoll(ch)
+	if ic := lu.Find(7); ic != nil && w.playerSpr != nil {
+		ic.Sprite = w.playerSpr
+		if _, mounted := ch.Equipped[15]; mounted {
+			ic.SpriteOffY = 14
+		} else {
+			ic.SpriteOffY = 22
+		}
 	}
 
 	lu.Layout()

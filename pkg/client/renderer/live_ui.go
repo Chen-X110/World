@@ -3,6 +3,7 @@ package renderer
 import (
 	"fmt"
 	"image/color"
+	"os"
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -10,6 +11,9 @@ import (
 
 	"worldol-native/pkg/assets"
 )
+
+// uiDebugOn enables event-ID audit logging (WORLDOL_UI_DEBUG=1).
+var uiDebugOn = os.Getenv("WORLDOL_UI_DEBUG") != ""
 
 // UIItemHeader renders the official 4.ui top item strip inside GTextArea:
 // [ic<grade> + common/1 icon] [colored item name] x <Qty> [coin icon] <Price>
@@ -71,6 +75,11 @@ type UINode struct {
 	FocusOffY    int   // Y shift when Focused (e.g. +3 on 2.ui/42.ui top tabs)
 	IconTrans    uint8
 	IconAnchor   int
+
+	// Paint draws a custom background/ornament for this node before its text.
+	// Used where base draws a widget in code rather than from .ui art
+	// (e.g. 37.ui group header bars in the 任务 panel).
+	Paint func(dst *ebiten.Image, x, y, w, h int)
 	NumSetID     int
 	NumText      string
 	Sprite     *SpritePlayer
@@ -706,6 +715,12 @@ func (lu *LiveUI) FindAll(ev int32) []*UINode {
 func (lu *LiveUI) SetText(ev int32, text string) {
 	if n := lu.Find(ev); n != nil {
 		n.Text = text
+		return
+	}
+	// WORLDOL_UI_DEBUG surfaces event IDs that do not exist in the loaded .ui —
+	// those calls silently do nothing and leave the sample string on screen.
+	if uiDebugOn {
+		fmt.Printf("ui-debug: %d.ui has no ev=%d (SetText %q)\n", lu.ID, ev, text)
 	}
 }
 
@@ -835,6 +850,10 @@ func (lu *LiveUI) drawNode(screen *ebiten.Image, n *UINode) {
 			ct = []int32{-1}
 		}
 		lu.drawFrameBox(screen, x, y, w, h, ct, st, ft, n.CornerSetID, n.TopFrame, n.BotFrame)
+	}
+	// 1b. custom paint hook (code-drawn bars that have no .ui art)
+	if n.Paint != nil && w > 0 && h > 0 {
+		n.Paint(screen, x, y, w, h)
 	}
 
 	// 2. GGameBar

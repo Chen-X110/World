@@ -126,7 +126,28 @@ type ContentDB struct {
 	WorldMaps  []WorldMapRegion
 	Items      map[int]*ItemDef
 	Shops      map[int]*ShopDef
+	Missions   map[int]*MissionDef
 	TotalNPCs  int
+}
+
+// MissionDef is one entry of lorifix37/quests.json ("missions"): the official
+// quest catalogue base renders in 37.ui (id/name/type/series).
+type MissionDef struct {
+	ID     int    `json:"id"`
+	Name   string `json:"name"`
+	Type   int    `json:"type"`
+	Series string `json:"series"`
+	Level  int    `json:"level"`
+	MapID  int    `json:"mapId"`
+	Desc   string `json:"desc"`
+}
+
+// GetMission returns the official mission definition by ID.
+func (db *ContentDB) GetMission(id int) *MissionDef {
+	if db == nil {
+		return nil
+	}
+	return db.Missions[id]
 }
 
 func LoadContentDB(assetsDir string) *ContentDB {
@@ -138,6 +159,7 @@ func LoadContentDB(assetsDir string) *ContentDB {
 		ExpCurve: make(map[int]ExpLevelSpec, 100),
 		Items:    make(map[int]*ItemDef, 3000),
 		Shops:    make(map[int]*ShopDef, 32),
+		Missions: make(map[int]*MissionDef, 1600),
 	}
 	base := filepath.Join(assetsDir, filepath.FromSlash(bundleRel))
 
@@ -249,6 +271,22 @@ func LoadContentDB(assetsDir string) *ContentDB {
 		}
 		if json.Unmarshal(raw, &doc) == nil {
 			db.Titles = doc.Titles
+		}
+	}
+
+	// 6b. lorifix37/quests.json (official mission catalogue, 1,495 entries)
+	if raw, err := os.ReadFile(filepath.Join(base, "lorifix37", "quests.json")); err == nil {
+		var doc struct {
+			Missions []MissionDef `json:"missions"`
+		}
+		if json.Unmarshal(raw, &doc) == nil {
+			for i := range doc.Missions {
+				m := doc.Missions[i]
+				if m.ID != 0 && m.Name != "" {
+					cp := m
+					db.Missions[m.ID] = &cp
+				}
+			}
 		}
 	}
 

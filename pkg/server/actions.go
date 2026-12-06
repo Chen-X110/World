@@ -94,7 +94,7 @@ func buildStarterEquipped(db *ContentDB) map[int]BagItem {
 	if db == nil {
 		return eq
 	}
-	// Starter authentic gear worn on paper-doll (slot 8=weapon, 5=clothes, 12=trousers, 15=mount)
+	// Starter authentic gear worn on paper-doll (slot 8=weapon, 5=clothes, 12=trousers)
 	for slot, id := range map[int]int{
 		8:  20300, // 青铜剑 (8001)
 		5:  2101,  // 云卿锦袍 (6082)
@@ -169,6 +169,11 @@ func ensureCharExtra(c *Character, db *ContentDB) {
 	}
 	if c.ClaimedAchieves == nil {
 		c.ClaimedAchieves = map[string]bool{}
+	}
+	if len(c.QuestLog) == 0 {
+		// Default quest log mirrors the reference account: one completed
+		// 主线任务 in the 37.ui 任务 panel (逃脱的礼物, mission 1800).
+		c.QuestLog = []QuestEntry{{ID: 1800, Name: "逃脱的礼物", Group: "主线任务", Done: true, Step: 1, Total: 1}}
 	}
 	legacyEquipment := c.Equipped == nil
 	if legacyEquipment {

@@ -23,10 +23,15 @@ func main() {
 	}
 	id, _ := strconv.Atoi(os.Args[1])
 	w, h := 320, 568
+	mode := ""
 	if len(os.Args) > 2 {
-		w, _ = strconv.Atoi(os.Args[2])
+		if os.Args[2] == "lib" {
+			mode = "lib"
+		} else {
+			w, _ = strconv.Atoi(os.Args[2])
+		}
 	}
-	if len(os.Args) > 3 {
+	if len(os.Args) > 3 && mode == "" {
 		h, _ = strconv.Atoi(os.Args[3])
 	}
 	assetsDir := os.Getenv("WORLDOL_ASSETS")
@@ -35,6 +40,23 @@ func main() {
 	}
 	res := assets.NewResolver(assets.NewLoader(assetsDir))
 	atlas := renderer.NewUIAtlas(res)
+	if mode == "lib" {
+		f, err := res.LoadUI(id)
+		if err != nil {
+			fmt.Println("load:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("library templates: %d\n", len(f.Library))
+		for i := range f.Library {
+			if lu, err := renderer.NewLiveUI(res, atlas, id, w, h); err == nil {
+				if n := lu.CloneLib(i); n != nil {
+					fmt.Printf("--- lib[%d] %dx%d type=%d ct=%v st=%v corner=%d ---\n", i, n.VmData[4], n.VmData[5], n.Type, n.ColorTable, n.ShadeTable, n.CornerSetID)
+					dump(n, 0)
+				}
+			}
+		}
+		return
+	}
 	lu, err := renderer.NewLiveUI(res, atlas, id, w, h)
 	if err != nil {
 		fmt.Println("load:", err)
