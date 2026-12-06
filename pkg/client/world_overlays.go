@@ -136,7 +136,7 @@ func (w *WorldScene) rebuildOverlayBtns() {
 		w.buildOfficialBagUI(ch)
 
 	case overlayChar:
-		w.buildCharacterProgression()
+		w.buildOfficialCharUI(ch)
 
 	case overlayQuest:
 		w.buildOfficialQuestUI(ch)
@@ -1216,6 +1216,116 @@ func (w *WorldScene) buildOfficialShopUI(ch *server.Character) {
 	w.liveUI = lu
 }
 
+// buildOfficialCharUI renders the official 3.ui character sheet — the same file
+// base.apk.1.1 opens from the portrait — and fills it with the live character:
+// 昵称/等级/属地/阵营/ID/国家/官阶, 生命/法力/经验 bars and the five 角色属性 rows.
+func (w *WorldScene) buildOfficialCharUI(ch *server.Character) {
+	lu := w.loadOfficialUI(3, false)
+	if lu == nil {
+		return
+	}
+
+	// Top tabs (GWindow ev=2): 基本 / 属性 / 技能 / 社会
+	if bar := lu.Find(2); bar != nil {
+		names := []string{"基本", "属性", "技能", "社会"}
+		for i, c := range bar.Children {
+			if i < len(names) {
+				c.Text = names[i]
+			}
+			c.Focused = (i == w.overlayTab%len(names))
+			c.Tag = "char_tab"
+			c.TagIdx = i
+			c.Clickable = true
+		}
+	}
+	if x := lu.Find(998); x != nil {
+		x.Tag = "overlay_close"
+		x.Clickable = true
+	}
+
+	// 3.ui keeps the sample values in Text and paints NumText on top, so writing the
+	// real value means replacing Text and clearing NumText — otherwise both show.
+	setNum := func(ev int32, s string) {
+		if n := lu.Find(ev); n != nil {
+			n.Text = s
+			n.NumText = ""
+		}
+	}
+
+	mapName := w.srv.Content().MapDisplayName(ch.MapID)
+	lu.SetText(52, ch.Name)
+	lu.SetText(91, fmt.Sprintf("%d级%s", ch.Level, ch.Job))
+	lu.SetText(92, mapName)
+	lu.SetText(14, "东方")
+	lu.SetText(51, fmt.Sprintf("%d", ch.ID))
+	setNum(17, "世界OL")
+	setNum(16, "平民")
+	lu.SetTextExact("85", fmt.Sprintf("%d", ch.AttrPts))
+
+	setBar := func(barEv, txtEv int32, cur, maxV int64) {
+		shown := maxV
+		if maxV < 1 {
+			maxV = 1
+		}
+		if b := lu.Find(barEv); b != nil {
+			b.BarCur = int(cur)
+			b.BarMax = int(maxV)
+		}
+		setNum(txtEv, fmt.Sprintf("%d/%d", cur, shown))
+	}
+	setBar(8, 9, int64(ch.HP), int64(ch.MaxHP))
+	setBar(10, 11, int64(ch.MP), int64(ch.MaxMP))
+	setBar(12, 13, ch.Exp, ch.MaxExp)
+
+	// 五行角色属性: 力量(24) 体质(25) 敏捷(26) 智力(27) 感知(28)
+	rows := []struct {
+		ev   int32
+		name string
+		val  int
+		stat string
+	}{
+		{24, "力量", ch.Str, "str"},
+		{25, "体质", ch.Con, "con"},
+		{26, "敏捷", ch.Agi, "agi"},
+		{27, "智力", ch.Int, "int"},
+		{28, "感知", 0, ""},
+	}
+	for i, r := range rows {
+		line := lu.Find(r.ev)
+		if line == nil {
+			continue
+		}
+		if nm := renderer.FindNodeByEvent(line, 43); nm != nil {
+			nm.Text = r.name
+		}
+		if cur := renderer.FindNodeByEvent(line, 41); cur != nil {
+			cur.Text = fmt.Sprintf("%d(%d)", r.val, r.val)
+		}
+		if cost := renderer.FindNodeByEvent(line, 42); cost != nil {
+			cost.Text = "1000"
+			cost.NumText = ""
+		}
+		if minus := renderer.FindNodeByEvent(line, 19); minus != nil {
+			minus.Tag = "char_attr_minus"
+			minus.TagIdx = i
+			minus.Clickable = r.stat != ""
+		}
+		if plus := renderer.FindNodeByEvent(line, 18); plus != nil {
+			plus.Tag = "char_attr_plus"
+			plus.TagIdx = i
+			plus.Clickable = r.stat != ""
+		}
+	}
+
+	// 角色立绘 (GGameIcon ev=7)
+	if ic := lu.Find(7); ic != nil {
+		ic.Sprite = w.getComparePaperDoll(ch, server.BagItem{})
+	}
+
+	lu.Layout()
+	w.liveUI = lu
+}
+
 func currencyFrame(c string) int {
 	switch c {
 	case "gold":
@@ -2047,6 +2157,17 @@ func (w *WorldScene) dispatchLiveUIEvent(hit *renderer.UINode, ev int32) {
 			w.srv.ClaimMail(m.ID, m.Gold, m.Bonus)
 			w.rebuildOverlayBtns()
 		}
+	case "char_tab":
+		if w.overlayTab != hit.TagIdx {
+			w.overlayTab = hit.TagIdx
+			w.rebuildOverlayBtns()
+		}
+	case "char_attr_plus":
+		stats := []string{"str", "con", "agi", "int"}
+		if hit.TagIdx >= 0 && hit.TagIdx < len(stats) && ch != nil {
+			w.srv.AllocateAttr(stats[hit.TagIdx])
+			w.rebuildOverlayBtns()
+		}
 	case "chat_tab":
 		w.overlayTab = hit.TagIdx
 		w.rebuildOverlayBtns()
@@ -2167,6 +2288,13 @@ func (w *WorldScene) drawActiveOverlay(screen *ebiten.Image, ch *server.Characte
 
 	switch w.overlay {
 	case overlayChar:
+		// Official 3.ui character sheet; falls back to the simple sheet only if the
+		// widget file could not be parsed.
+		if w.liveUI != nil {
+			vector.DrawFilledRect(screen, 0, 0, LogicalWidth, LogicalHeight, color.RGBA{0, 0, 0, 255}, false)
+			w.liveUI.Draw(screen)
+			return
+		}
 		w.drawCharacterProgression(screen, ch)
 		return
 	case overlayPet:

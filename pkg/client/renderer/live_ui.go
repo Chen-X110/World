@@ -716,6 +716,25 @@ func (lu *LiveUI) SetVisible(ev int32, v bool) {
 	}
 }
 
+// SetTextExact rewrites every node whose Text equals old. Some .ui sample strings
+// carry no event ID (e.g. 3.ui's 可分配属性 counter), so they can only be matched
+// by content. Returns how many nodes were rewritten.
+func (lu *LiveUI) SetTextExact(old, new string) int {
+	n := 0
+	var walk func(x *UINode)
+	walk = func(x *UINode) {
+		if x.Text == old {
+			x.Text = new
+			n++
+		}
+		for _, c := range x.Children {
+			walk(c)
+		}
+	}
+	walk(lu.Root)
+	return n
+}
+
 func (lu *LiveUI) SetNumber(ev int32, text string) {
 	if n := lu.Find(ev); n != nil {
 		n.NumText = text
