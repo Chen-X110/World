@@ -1,8 +1,16 @@
 # Local build outputs & generated iOS artifacts
 /bin/
 /build/
+/dist/
+/tools/
+/saves/
+/web/
 *.exe
 *.ipa
+*.zip
+*.bmp
+*.log
+*.bak
 ios/WorldOL.xcodeproj/
 ios/WorldOLCore.xcframework/
 ios/build/

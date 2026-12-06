@@ -28,6 +28,7 @@ func main() {
 	modsFlag := flag.String("mods", "", "path to mods directory")
 	saveFlag := flag.String("saves", "", "path to the save directory")
 	scaleFlag := flag.Float64("scale", 1.5, "desktop window scale factor")
+	quickFlag := flag.Bool("quickstart", false, "skip login/char-select and enter the live world directly")
 	flag.Parse()
 
 	exePath, _ := os.Executable()
@@ -46,6 +47,9 @@ func main() {
 		saveDir = filepath.Join(filepath.Dir(assetsDir), "..", "saves")
 	}
 	app := client.NewAppWithSaveDir(assetsDir, modsDir, saveDir)
+	if *quickFlag {
+		app.QuickStart()
+	}
 	if err := ebiten.RunGame(app); err != nil {
 		log.Fatal(err)
 	}

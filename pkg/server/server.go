@@ -18,9 +18,10 @@ import (
 // WorldServer is the in-process Go game server (single binary on Windows & iOS).
 type WorldServer struct {
 	mu       sync.RWMutex
-	content  *ContentDB
-	res      *assets.Resolver
-	modsDir  string
+	content   *ContentDB
+	res       *assets.Resolver
+	assetsDir string
+	modsDir   string
 	skills   []SkillDefinition
 	savePath string
 	rules    mods.Rules
@@ -40,9 +41,10 @@ func NewWorldServer(res *assets.Resolver, assetsDir, modsDir, saveDir string) *W
 		saveDir = filepath.Join(filepath.Dir(assetsDir), "..", "saves")
 	}
 	ws := &WorldServer{
-		content:  LoadContentDB(assetsDir),
-		res:      res,
-		modsDir:  modsDir,
+		content:   LoadContentDB(assetsDir),
+		res:       res,
+		assetsDir: assetsDir,
+		modsDir:   modsDir,
 		skills:   loadSkills(modsDir),
 		savePath: filepath.Join(saveDir, "save.json"),
 		rules:    mods.LoadRules(modsDir),
@@ -58,6 +60,13 @@ func NewWorldServer(res *assets.Resolver, assetsDir, modsDir, saveDir string) *W
 }
 
 func (ws *WorldServer) Content() *ContentDB { return ws.content }
+
+// LastCharID returns the most recently selected character id (0 if none).
+func (ws *WorldServer) LastCharID() int {
+	ws.mu.RLock()
+	defer ws.mu.RUnlock()
+	return ws.save.LastCharID
+}
 
 func (ws *WorldServer) Rules() mods.Rules {
 	ws.mu.RLock()

@@ -203,6 +203,30 @@ func (a *App) enterWorldWithChar(charID int) {
 	a.screen = screenWorld
 }
 
+// QuickStart jumps straight into the live world using the saved (or a newly
+// created) character. Intended for desktop debugging and modding — skips the
+// startup/login/char-select screens entirely.
+func (a *App) QuickStart() {
+	var id int
+	if chars := a.srv.ListCharacters(); len(chars) > 0 {
+		id = chars[0].ID
+		for _, c := range chars {
+			if c.ID == a.srv.LastCharID() {
+				id = c.ID
+				break
+			}
+		}
+	}
+	if id == 0 {
+		if c, err := a.srv.CreateCharacter("世界旅者", "东方", "侠客", 0, 14); err == nil {
+			id = c.ID
+		}
+	}
+	if id != 0 {
+		a.enterWorldWithChar(id)
+	}
+}
+
 func (a *App) enterDebug() {
 	if a.dbgMapRend.Map() == nil {
 		a.dbgLoadMap()

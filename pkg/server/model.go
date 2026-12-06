@@ -92,6 +92,9 @@ type Character struct {
 	ClaimedMails    map[string]bool     `json:"claimedMails,omitempty"`
 	ClaimedAchieves map[string]bool     `json:"claimedAchieves,omitempty"`
 	SignedDays      int                 `json:"signedDays,omitempty"`
+	VIPLevel        int                 `json:"vipLevel,omitempty"`
+	VIPExp          int64               `json:"vipExp,omitempty"`
+	RechargeTotal   int64               `json:"rechargeTotal,omitempty"`
 	CreatedAt       time.Time           `json:"createdAt"`
 }
 
